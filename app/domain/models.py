@@ -51,6 +51,7 @@ class Segment(BaseModel):
     compression_ratio: float = 1.0
     words: list[Word] = Field(default_factory=list)
     flags: list[SegmentFlag] = Field(default_factory=list)
+    refined_by: str | None = None  # ADR 0018: the refine model that replaced the draft text
 
 
 RoutedBy = Literal["detected", "requested"]

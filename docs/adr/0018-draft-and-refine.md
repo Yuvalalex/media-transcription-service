@@ -1,6 +1,6 @@
 # 0018. Draft with a small model, refine only the unsure spans with the large one
 
-Status: Proposed, not implemented on `main` (2026-12-15). The code was in PR #21, closed without merging, and has not been measured on real models, so the benchmark gate below has not run. Builds on [0013](0013-language-routing.md) (routing) and [0014](0014-decoding-profile.md) (quality flags).
+Status: Accepted, implemented, off by default (2026-12-15). The gate below was measured and not met, so `DRAFT_MODEL_NAME` stays empty (see Result). Builds on [0013](0013-language-routing.md) (routing) and [0014](0014-decoding-profile.md) (quality flags).
 
 ## Context
 On CPU the large model is the bottleneck: most of a recording is clear speech that a small model gets right, and the large model's extra accuracy matters only on the hard spans (accents, overlap, noise, names). The service already knows which spans are hard: every segment carries `avg_logprob`, per-word `probability`, and the flags from `domain/quality.py` (`low_confidence`, `possible_hallucination`).
@@ -25,6 +25,16 @@ v1 cascades the general route only. The multilingual `small` model is weak in He
 
 ## Measurement
 `make benchmark` gains `--draft-model`. For FLEURS en_us and he_il it reports WER, RTF and the share of audio escalated, for a sweep of the escalation threshold. The README shows the curve and the chosen point.
+
+## Result
+`make benchmark-wer` on FLEURS en_us, 40 clips, seed 0, Apple M1 CPU, int8, beam 5, run back to back:
+
+| Engine | WER [95% CI] | CER | RTF | Segments escalated |
+|--------|--------------|-----|-----|--------------------|
+| `large-v3-turbo` alone | 4.8% [3.1%, 6.6%] | 2.7% | 0.45 | - |
+| `small` draft, `large-v3-turbo` refine, word probability 0.5 | 5.3% [3.3%, 7.1%] | 2.6% | 0.45 | 35% |
+
+WER stays within the 1-point bound, but RTF does not improve: on 5 to 20 s clips the draft pass costs almost as much as it saves, and about a third of the segments are refined anyway. The cascade stays off by default. It is worth re-measuring on long English recordings, where the draft model's lower RTF has room to pay off, and with a lower escalation threshold.
 
 ## Consequences
 - Memory: a third model resident (about 0.5 GB for `small` int8).
