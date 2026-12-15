@@ -1,6 +1,6 @@
 # 0020. Auto context: hotwords derived from a quick draft of the first minute
 
-Status: Accepted (2026-12-15, Yuval). Off by default until an A/B benchmark supports turning it on. Builds on [0002](0002-engine-and-model.md) (faster-whisper `hotwords`) and [0016](0016-content-cache.md) (content key).
+Status: Accepted, off by default (2026-12-15). The first A/B (below) showed no WER gain and twice the time on short clips, so it stays off until a code-switched benchmark shows a gain. Builds on [0002](0002-engine-and-model.md) (faster-whisper `hotwords`) and [0016](0016-content-cache.md) (content key).
 
 ## Context
 Whisper spells names and jargon (ArcGIS, Kubernetes, a person's name) better when the prompt contains them. Users can type them as hotwords at upload, but most do not know the terms in advance or do not bother. This matters most for Hebrew recordings with English terms inside them.
@@ -28,6 +28,15 @@ Whisper spells names and jargon (ArcGIS, Kubernetes, a person's name) better whe
 
 ## Measurement
 `uv run python -m scripts.benchmark fleurs --auto-context --out docs/benchmarks/fleurs-auto-context.json` writes the same JSON with `"auto_context": true` per run, so it can be compared with the baseline run. Turn it on by default only if WER does not rise and the added time is acceptable.
+
+First A/B, 2026-12-15, GitHub Actions `ubuntu-latest` (4 vCPU), FLEURS test split, 20 clips per language, seed 0, beam 5, int8:
+
+| Language | Model | WER off | WER on | RTF off | RTF on |
+|----------|-------|---------|--------|---------|--------|
+| he | ivrit-ai/whisper-large-v3-turbo-ct2 | 17.9% [13.0, 22.5] | 17.9% [13.0, 22.5] | 1.40 | 2.74 |
+| en | large-v3-turbo | 4.9% [2.5, 7.6] | 5.1% [2.8, 7.8] | 1.12 | 2.30 |
+
+Reading: Hebrew FLEURS has almost no Latin terms, so no hotwords came out and the text is identical; the draft is pure cost. English moved by 0.2 points, inside the interval. FLEURS clips are about 10 s, shorter than the 60 s draft, so the time roughly doubles; on a long file the draft is a fixed cost of about one minute of audio at beam 1. FLEURS has no Hebrew speech with English terms, which is the case this feature is for, so this run can only show it does no harm to WER, not that it helps.
 
 ## Tests (red first)
 `tests/unit/test_context.py` (extraction rules), `tests/unit/test_auto_context.py` (a stub model: draft terms become hotwords, user hotwords skip the draft, off runs no draft, stop after the draft), and `test_changed_cache_key_field_misses_the_cache[auto_context]`.
