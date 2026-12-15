@@ -5,8 +5,6 @@
 
 Upload an audio or video file, get a timestamped transcript (TXT, SRT, VTT, JSON). FastAPI plus [faster-whisper](https://github.com/SYSTRAN/faster-whisper) running open-source Whisper models from Hugging Face on CPU (GPU optional), in one container.
 
-**Try it live:** https://huggingface.co/spaces/Yuvalalex/media-transcription (demo: base model, CPU, 50 MB / 10 min limits)
-
 <!-- screenshot: added when the UI PR merges -->
 
 ## Contents
@@ -57,15 +55,6 @@ MODEL_NAME=small HEBREW_MODEL_NAME= docker compose up --build
 Without Docker: `uv sync`, install `ffmpeg`, then `DATA_DIR=./data uv run uvicorn app.main:app_factory --factory --workers 1`. `make preload` downloads the configured models ahead of time.
 
 GPU hosts: `docker compose -f docker-compose.yml -f docker-compose.gpu.yml up --build` (needs the NVIDIA Container Toolkit; sets `DEVICE=cuda COMPUTE_TYPE=float16`).
-
-### Deploy your own Space
-
-1. Create a Docker Space (blank template, free CPU) at https://huggingface.co/new-space.
-2. Clone it: `git clone https://huggingface.co/spaces/<user>/<space>`.
-3. Copy the files it needs: `deploy/hf-space/sync.sh path/to/<space>` (app code, lockfile, the Space `Dockerfile` and `README.md`).
-4. Commit and push from the Space clone; use a Hugging Face write token as the password: `git add -A && git commit -m "Sync" && git push`.
-
-The Space builds the image and listens on port 7860 with demo defaults (`MODEL_NAME=base`, no Hebrew routing, 50 MB / 10 min limits); override them under Settings, Variables.
 
 ## Using the API
 
@@ -245,12 +234,12 @@ Every shortcut in the code carries a `# TRADE-OFF:` comment. This table is gener
 <!-- tradeoffs:begin -->
 | File | Trade-off |
 |------|-----------|
-| `app/api/routes.py:86` | Starlette spools the multipart body to a temp file (TMPDIR=/data/tmp in the image) before this runs, so the rate limit is checked after the body arrives. Production would rate-limit at the proxy and stream uploads straight to object storage. |
+| `app/api/routes.py:21` | no authentication, every client sees every job (ADR 0010); production would add an auth layer and per-owner jobs (upgrade when the service leaves a trusted network). |
+| `app/api/routes.py:87` | Starlette spools the multipart body to a temp file (TMPDIR=/data/tmp in the image) before this runs, so the rate limit is checked after the body arrives. Production would rate-limit at the proxy and stream uploads straight to object storage. |
+| `app/engines/faster_whisper_engine.py:105` | a thread cannot be killed, so stop waits for the current segment; production would run the model in a killable subprocess (upgrade when segments take tens of seconds). |
+| `app/services/jobs.py:272` | the cache is shared by all clients (ADR 0016); production would scope the key by owner (upgrade when accounts exist). |
 | `app/services/rate_limit.py:12` | in-process memory, keyed by the connection's peer IP. Production would keep the window in Redis (shared across replicas) and read the client IP from a trusted proxy header. |
 | `Dockerfile:36` | one uvicorn worker on purpose (ADR 0001): the model, queue and rate limiter live in process memory. Production would scale with a shared queue and separate workers. |
-| `deploy/hf-space/Dockerfile:29` | demo limits keep the free CPU Space (2 vCPU, 16 GB) responsive: base model, no Hebrew routing, 50 MB / 10 min per upload, one worker. Production would size the model and limits to its hardware. TRADE-OFF: the Space disk is ephemeral (jobs and the model cache vanish on restart); production would attach persistent storage or an external DB and object store. |
-| `deploy/hf-space/Dockerfile:31` | the Space disk is ephemeral (jobs and the model cache vanish on restart); production would attach persistent storage or an external DB and object store. |
-| `deploy/hf-space/Dockerfile:47` | one uvicorn worker on purpose (ADR 0001): the model, queue and rate limiter live in process memory. Production would scale with a shared queue and separate workers. |
 <!-- tradeoffs:end -->
 
 Assumptions: the service sits behind a trusted network or proxy (no auth, [ADR 0010](docs/adr/0010-no-auth.md)); one host runs one container; uploads are a few hundred MB, not a data lake; transcripts are disposable after `RESULT_TTL_HOURS`.
@@ -258,7 +247,7 @@ Assumptions: the service sits behind a trusted network or proxy (no auth, [ADR 0
 ## What I would do next for production
 
 - Authentication and per-user quotas (API keys or OIDC at the proxy), with the content cache ([ADR 0016](docs/adr/0016-content-cache.md)) scoped per tenant so one user never receives another's transcript. Also fixes the peer-IP rate-limit trade-off.
-- Object storage for uploads and results instead of the local volume, streaming uploads straight to it (the `app/api/routes.py` and Space rows above).
+- Object storage for uploads and results instead of the local volume, streaming uploads straight to it (the `app/api/routes.py` row above).
 - An external queue (Redis, SQS) and stateless workers, so the API scales apart from transcription (the `Dockerfile` and `app/services/rate_limit.py` rows above; [ADR 0001](docs/adr/0001-single-process.md)).
 - GPU autoscaling for workers, with `Dockerfile.gpu` as the base.
 - Observability: Prometheus metrics (queue depth, RTF, failures), OpenTelemetry traces, alerts on `/ready`.
