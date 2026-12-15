@@ -5,7 +5,9 @@
 
 Upload an audio or video file, get a timestamped transcript (TXT, SRT, VTT, JSON). FastAPI plus [faster-whisper](https://github.com/SYSTRAN/faster-whisper) running open-source Whisper models from Hugging Face on CPU (GPU optional), in one container.
 
-<!-- screenshot: added when the UI PR merges -->
+![Demo: a Hebrew and an English clip transcribed live in the web UI, then the SRT download](docs/demo/demo.gif)
+
+A Hebrew clip (right-to-left, unsure words highlighted) and an English clip are transcribed live, the player follows the text, and the SRT is downloaded. Recorded on an Apple M1 CPU with `make demo` ([MP4](docs/demo/demo.mp4), [storyboard](docs/demo/storyboard.md)). The Hebrew clip is from [Google FLEURS](https://huggingface.co/datasets/google/fleurs) (CC-BY-4.0).
 
 ## Contents
 

@@ -58,7 +58,7 @@ tradeoffs: ## Regenerate the trade-off table in README.md from the TRADE-OFF com
 
 demo: ## Record the README demo (service must be up): docs/demo/demo.mp4 and demo.gif
 	$(UV) run python -m scripts.demo.fetch_clips
-	$(UV) run --with playwright python -m scripts.demo.record
+	$(UV) run python -m scripts.demo.record
 	scripts/demo/encode.sh
 
 docker-build: ## Build the image only

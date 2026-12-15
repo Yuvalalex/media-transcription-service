@@ -38,7 +38,7 @@ make demo      # fetch_clips + record + encode
 ```
 
 Steps on their own: `uv run python -m scripts.demo.fetch_clips`,
-`uv run --with playwright python -m scripts.demo.record`, `scripts/demo/encode.sh`.
+`uv run python -m scripts.demo.record`, `scripts/demo/encode.sh`.
 Outputs: `docs/demo/demo.mp4` and `docs/demo/demo.gif` (each under 10 MB; not committed yet).
 
 Live text only shows for an uncached job. Within the result TTL (24 h) a second recording of the
