@@ -237,7 +237,7 @@ uv run python -m scripts.transcribe_file tests/data/jfk.flac --model tiny --hebr
 - Unit and integration tests run on `FakeEngine`, a temp `DATA_DIR` and a temp SQLite per test, so they never download a model and run in seconds.
 - Media fixtures (silence, tone, video without audio, the 3-minute and 2-hour files) are generated with ffmpeg inside the tests; the only binary in the repo is `tests/data/jfk.flac`.
 - Tests go through module interfaces (`Intake`, `JobService`, the HTTP routes, `Engine`), and every error code in the API table has an integration test.
-- `make e2e` runs the real `tiny` model on `jfk.flac` and a 3-minute file; it runs in CI as its own job.
+- `make e2e` runs the real `tiny` model on `jfk.flac` and a 3-minute file; it runs in CI as its own job. It also routes one Hebrew clip from FLEURS (CC-BY-4.0, "FLEURS, Conneau et al., Google"; fetched at test time, never committed) through language detection to the ivrit-ai model.
 - `make test-long` pushes a 2-hour file through and checks `/health` stays responsive.
 - Coverage is measured with pytest-cov, reported to Codecov, and gated at 80%.
 

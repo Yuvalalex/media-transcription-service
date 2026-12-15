@@ -62,8 +62,9 @@ jobs:
       - run: uv run pytest -m browser -o addopts=-ra
 
   e2e:
-    name: End-to-end with the real tiny model
+    name: End-to-end with real models (tiny, ivrit-ai)
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v10.4.2
@@ -74,7 +75,8 @@ jobs:
       - uses: actions/cache@v6
         with:
           path: ~/.cache/huggingface
-          key: hf-tiny-v1
+          key: hf-e2e-v2-${{ hashFiles('tests/e2e/*.py') }}
+          restore-keys: hf-e2e-
       - run: uv sync --frozen
       - run: uv run pytest -m e2e -o addopts=-ra
 
