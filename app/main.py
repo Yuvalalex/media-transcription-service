@@ -13,8 +13,16 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from app.api.middleware import BodySizeLimitMiddleware, RequestIdMiddleware
 from app.api.routes import router
 from app.config import Settings, get_settings
+from app.engines import build_engine
+from app.engines.base import Engine
 from app.errors import AppError
 from app.logging import configure_logging, get_logger
+from app.services.intake import Intake
+from app.services.jobs import JobService
+from app.services.media import Media
+from app.services.rate_limit import RateLimiter
+from app.storage.files import FileStore
+from app.storage.repository import JobRepository
 
 log = get_logger("app.main")
 
@@ -38,16 +46,29 @@ def _error_response(
     )
 
 
-def create_app(settings: Settings | None = None) -> FastAPI:
+SHUTDOWN_GRACE_SEC = 10.0
+
+
+def create_app(settings: Settings | None = None, engine: Engine | None = None) -> FastAPI:
     settings = settings or get_settings()
     configure_logging(settings.log_level, settings.log_json)
+    files = FileStore(settings.data_dir)
+    media = Media()
+    jobs = JobService(
+        JobRepository(settings.db_path),
+        engine or build_engine(settings),
+        media,
+        files,
+        settings=settings,
+    )
+    intake = Intake(jobs, files, media, RateLimiter(settings.rate_limit_per_minute), settings)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        for directory in (settings.data_dir, settings.uploads_dir, settings.work_dir):
-            directory.mkdir(parents=True, exist_ok=True)
-        log.info("service.started", model=settings.model_name, device=settings.device)
+        await jobs.start()
+        log.info("service.started", models=jobs.engine.model_names, device=settings.device)
         yield
+        await jobs.stop(SHUTDOWN_GRACE_SEC)
         log.info("service.stopped")
 
     app = FastAPI(
@@ -57,6 +78,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         lifespan=lifespan,
     )
     app.state.settings = settings
+    app.state.jobs = jobs
+    app.state.intake = intake
 
     @app.exception_handler(AppError)
     async def app_error(request: Request, exc: AppError) -> JSONResponse:
@@ -80,13 +103,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             else "Invalid request."
         )
         return _error_response(request, 400, "invalid_request", message)
-
-    @app.exception_handler(Exception)
-    async def unexpected_error(request: Request, exc: Exception) -> JSONResponse:
-        log.exception("http.unhandled_error")
-        return _error_response(
-            request, 500, "internal_error", "Something went wrong. Please try again."
-        )
 
     app.include_router(router)
     # Starlette runs the last-added middleware first: request id wraps the size limit.

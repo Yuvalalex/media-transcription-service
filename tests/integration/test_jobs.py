@@ -1,0 +1,300 @@
+"""JobService through its interface (ADR 0011), with FakeEngine, real ffmpeg, temp SQLite."""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import AsyncIterator, Callable
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import pytest
+
+from app.config import Settings
+from app.domain.models import Job, JobStatus
+from app.engines.fake import FakeEngine
+from app.errors import Conflict, ModelUnavailable, NotFound, QueueFull
+from app.services.clock import Clock
+from app.services.jobs import JobService, NewJob
+from app.services.media import Media
+from app.storage.files import FileStore
+from app.storage.repository import JobRepository
+from tests import media_fixtures as fx
+
+
+class FakeClock(Clock):
+    def __init__(self) -> None:
+        self._now = datetime(2026, 12, 15, 12, 0, tzinfo=UTC)
+        self._mono = 0.0
+
+    def now(self) -> datetime:
+        return self._now
+
+    def monotonic(self) -> float:
+        return self._mono
+
+    def advance(self, seconds: float) -> None:
+        self._now += timedelta(seconds=seconds)
+        self._mono += seconds
+
+
+@pytest.fixture
+def clock() -> FakeClock:
+    return FakeClock()
+
+
+@pytest.fixture
+def settings(tmp_path: Path) -> Settings:
+    return Settings(data_dir=tmp_path / "data", max_queue_size=3, log_json=False)
+
+
+@pytest.fixture
+def tone(tmp_path: Path) -> Path:
+    return fx.tone(tmp_path / "tone.wav", seconds=3.0)
+
+
+Factory = Callable[..., AsyncIterator[JobService]]
+
+
+@pytest.fixture
+async def make_service(
+    settings: Settings, clock: FakeClock
+) -> AsyncIterator[Callable[..., asyncio.Future[JobService]]]:
+    services: list[JobService] = []
+
+    async def build(
+        engine: FakeEngine | None = None, start: bool = True, **setting_overrides: object
+    ) -> JobService:
+        service = JobService(
+            repo=JobRepository(settings.db_path),
+            engine=engine or FakeEngine(),
+            media=Media(),
+            files=FileStore(settings.data_dir),
+            settings=settings.model_copy(update=setting_overrides),
+            clock=clock,
+        )
+        services.append(service)
+        if start:
+            await service.start()
+            await service.wait_until_loaded()
+        return service
+
+    yield build  # type: ignore[misc]
+    for service in services:
+        await service.stop(grace=1)
+
+
+async def submit(service: JobService, tone: Path, **fields: object) -> Job:
+    files = service.files
+    target = files.media_path("pending", ".wav")
+    await asyncio.to_thread(lambda: target.write_bytes(tone.read_bytes()))
+    return await service.submit(
+        NewJob.model_validate(
+            {"media_path": target, "filename": "tone.wav", "size_bytes": target.stat().st_size,
+             "duration_sec": 3.0, "sha256": "abc", **fields}
+        )
+    )  # fmt: skip
+
+
+async def wait_for(service: JobService, job_id: str, *statuses: JobStatus) -> Job:
+    for _ in range(500):
+        job = await service.get(job_id)
+        if job.status in statuses:
+            return job
+        await asyncio.sleep(0.01)
+    raise AssertionError(f"job {job_id} stuck in {job.status}")
+
+
+async def test_job_runs_to_completion_and_files_are_deleted(make_service, tone) -> None:  # type: ignore[no-untyped-def]
+    service = await make_service()
+
+    job = await submit(service, tone)
+    done = await wait_for(service, job.id, JobStatus.COMPLETED)
+
+    assert done.transcript is not None
+    assert done.transcript.text == "Segment 1. Segment 2. Segment 3."
+    assert done.progress == 1.0
+    assert list(service.files.uploads_dir.iterdir()) == []
+    assert list(service.files.work_dir.iterdir()) == []
+
+
+async def test_cancel_while_queued_is_immediate(make_service, tone) -> None:  # type: ignore[no-untyped-def]
+    service = await make_service(FakeEngine(load_delay=0.3), start=False)
+    await service.start()  # model still loading: jobs wait in the queue
+
+    job = await submit(service, tone)
+    cancelled = await service.cancel(job.id)
+
+    assert cancelled.status is JobStatus.CANCELLED
+    assert list(service.files.uploads_dir.iterdir()) == []
+
+
+async def test_cancel_during_processing_stops_at_segment_boundary(make_service, tone) -> None:  # type: ignore[no-untyped-def]
+    service = await make_service(FakeEngine(segment_count=50, delay=0.02))
+    job = await submit(service, tone)
+    await wait_for(service, job.id, JobStatus.PROCESSING)
+
+    await service.cancel(job.id)
+    done = await wait_for(service, job.id, JobStatus.CANCELLED)
+
+    assert done.finished_at is not None
+
+
+async def test_cancel_of_finished_job_is_conflict(make_service, tone) -> None:  # type: ignore[no-untyped-def]
+    service = await make_service()
+    job = await submit(service, tone)
+    await wait_for(service, job.id, JobStatus.COMPLETED)
+
+    with pytest.raises(Conflict):
+        await service.cancel(job.id)
+
+
+async def test_engine_error_fails_job_and_worker_keeps_going(make_service, tone) -> None:  # type: ignore[no-untyped-def]
+    engine = FakeEngine(transcribe_error=RuntimeError("boom"))
+    service = await make_service(engine)
+
+    failed = await wait_for(service, (await submit(service, tone)).id, JobStatus.FAILED)
+    engine.transcribe_error = None
+    ok = await wait_for(service, (await submit(service, tone)).id, JobStatus.COMPLETED)
+
+    assert failed.error_code == "internal_error"
+    assert "boom" not in (failed.error_message or "")
+    assert ok.status is JobStatus.COMPLETED
+
+
+async def test_deadline_fails_with_timeout(make_service, tone, clock) -> None:  # type: ignore[no-untyped-def]
+    engine = FakeEngine(segment_count=200, delay=0.01)
+    service = await make_service(engine)
+    job = await submit(service, tone)
+    await wait_for(service, job.id, JobStatus.PROCESSING)
+
+    clock.advance(3.0 * 3 + 301)  # duration x 3 + 300 s
+    failed = await wait_for(service, job.id, JobStatus.FAILED)
+
+    assert failed.error_code == "timeout"
+
+
+async def test_progress_and_partial_segments_rise(make_service, tone, clock) -> None:  # type: ignore[no-untyped-def]
+    engine = FakeEngine(segment_count=40, delay=0.02, segment_seconds=0.075)
+    service = await make_service(engine)
+    job = await submit(service, tone)
+    await wait_for(service, job.id, JobStatus.PROCESSING)
+
+    seen: list[float] = []
+    for _ in range(30):
+        clock.advance(1.1)  # progress is written at most once per (clock) second
+        await asyncio.sleep(0.03)
+        seen.append((await service.get(job.id)).progress)
+
+    assert max(seen) > 0
+    assert seen == sorted(seen) or (await service.get(job.id)).status is JobStatus.COMPLETED
+
+
+async def test_capacity_counts_queued_jobs(make_service, tone) -> None:  # type: ignore[no-untyped-def]
+    service = await make_service(FakeEngine(load_delay=2), start=False)
+    await service.start()
+    for _ in range(3):
+        await submit(service, tone)
+
+    with pytest.raises(QueueFull):
+        await service.ensure_capacity()
+
+
+async def test_model_failure_is_model_unavailable(make_service, tone) -> None:  # type: ignore[no-untyped-def]
+    service = await make_service(FakeEngine(load_error=RuntimeError("no model")), start=False)
+    await service.start()
+    await service.wait_until_loaded()
+
+    with pytest.raises(ModelUnavailable):
+        await service.ensure_capacity()
+    assert service.ready.reason == "model_failed"
+
+
+async def test_restart_recovers_interrupted_and_queued_jobs(make_service, tone, settings) -> None:  # type: ignore[no-untyped-def]
+    first = await make_service(FakeEngine(load_delay=2), start=False)
+    await first.start()
+    queued = await submit(first, tone)
+    stuck = await submit(first, tone)
+    repo = JobRepository(settings.db_path)
+    repo.transition(stuck.id, JobStatus.QUEUED, JobStatus.PROCESSING)
+    await first.stop(grace=0)
+
+    second = await make_service()
+
+    assert (await wait_for(second, queued.id, JobStatus.COMPLETED)).status is JobStatus.COMPLETED
+    interrupted = await second.get(stuck.id)
+    assert (interrupted.status, interrupted.error_code) == (JobStatus.FAILED, "interrupted")
+
+
+async def test_expired_jobs_are_deleted(make_service, tone, clock) -> None:  # type: ignore[no-untyped-def]
+    service = await make_service()
+    job = await submit(service, tone)
+    await wait_for(service, job.id, JobStatus.COMPLETED)
+
+    clock.advance(25 * 3600)
+    await service.cleanup_expired()
+
+    with pytest.raises(NotFound):
+        await service.get(job.id)
+
+
+async def test_delete_removes_record(make_service, tone) -> None:  # type: ignore[no-untyped-def]
+    service = await make_service()
+    job = await submit(service, tone)
+    await wait_for(service, job.id, JobStatus.COMPLETED)
+
+    await service.delete(job.id)
+
+    with pytest.raises(NotFound):
+        await service.get(job.id)
+    with pytest.raises(NotFound):
+        await service.delete(job.id)
+
+
+async def test_same_content_is_served_from_cache(make_service, tone) -> None:  # type: ignore[no-untyped-def]
+    engine = FakeEngine()
+    service = await make_service(engine)
+    first = await submit(service, tone, sha256="same")
+    await wait_for(service, first.id, JobStatus.COMPLETED)
+
+    second = await submit(service, tone, sha256="same")
+
+    assert second.status is JobStatus.COMPLETED
+    assert second.cached_from == first.id
+    assert len(engine.calls) == 1
+    assert list(service.files.uploads_dir.iterdir()) == []
+
+
+async def test_different_hotwords_miss_the_cache(make_service, tone) -> None:  # type: ignore[no-untyped-def]
+    service = await make_service()
+    first = await submit(service, tone, sha256="same")
+    await wait_for(service, first.id, JobStatus.COMPLETED)
+
+    second = await submit(service, tone, sha256="same", hotwords="Knesset")
+
+    assert second.status is JobStatus.QUEUED
+
+
+@pytest.mark.parametrize(
+    ("second_build", "second_submit"),
+    [
+        pytest.param({}, {"language": "he"}, id="language"),
+        pytest.param({"engine": FakeEngine("other")}, {}, id="model_names"),
+        pytest.param({"beam_size": 7}, {}, id="beam_size"),
+        pytest.param({"batch_size": 7}, {}, id="batch_size"),
+    ],
+)
+async def test_changed_cache_key_field_misses_the_cache(  # type: ignore[no-untyped-def]
+    make_service, tone, second_build, second_submit
+) -> None:
+    first_service = await make_service()
+    first = await submit(first_service, tone, sha256="same")
+    await wait_for(first_service, first.id, JobStatus.COMPLETED)
+    second_service = await make_service(**second_build)
+
+    second = await submit(second_service, tone, sha256="same", **second_submit)
+
+    assert second.status is JobStatus.QUEUED
+    assert second.cached_from is None
+    done = await wait_for(second_service, second.id, JobStatus.COMPLETED)
+    assert done.cached_from is None
+    assert len(second_service.engine.calls) == 1
