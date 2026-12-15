@@ -106,6 +106,36 @@ button.ghost { background: transparent; border-color: transparent; color: var(--
 button.ghost:hover { color: var(--ink); border-color: var(--line); }
 button.icon-only { padding: .4rem; }
 
+.advanced { margin-block-start: .75rem; }
+.advanced summary {
+  display: flex;
+  align-items: center;
+  gap: .4rem;
+  padding: .35rem .5rem;
+  color: var(--muted);
+  font-size: .875rem;
+  font-weight: 600;
+  cursor: pointer;
+  list-style: none;
+  border-radius: var(--radius-sm);
+}
+.advanced summary::-webkit-details-marker { display: none; }
+.advanced summary::before {
+  content: "";
+  inline-size: .45rem;
+  block-size: .45rem;
+  /* Physical sides on purpose: the rotations below assume a right/bottom corner in both directions. */
+  border-right: 2px solid currentColor;
+  border-bottom: 2px solid currentColor;
+  transform: rotate(-45deg);
+  transition: transform .15s ease;
+}
+.advanced summary:hover { color: var(--ink); }
+.advanced[open] summary::before { transform: rotate(45deg); }
+:dir(rtl) .advanced:not([open]) summary::before { transform: rotate(135deg); }
+.advanced > p { margin-block: .5rem 0; }
+@media (prefers-reduced-motion: reduce) { .advanced summary::before { transition: none; } }
+
 .field { display: flex; flex-direction: column; gap: .3rem; margin-block-start: 1rem; }
 label { font-size: .875rem; font-weight: 600; }
 input[type="text"], input[type="search"], select {
