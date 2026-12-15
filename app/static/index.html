@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Media Transcription</title>
+  <link rel="stylesheet" href="/static/styles.css">
+  <script src="/static/app.js" defer></script>
+</head>
+<body>
+  <main>
+    <h1>Media Transcription</h1>
+    <p class="muted">Upload an audio or video file and get a timestamped transcript.</p>
+
+    <div id="error" class="error" role="alert" hidden>
+      <span id="error-message"></span>
+      <small id="error-request-id"></small>
+    </div>
+
+    <form id="upload-form">
+      <label id="drop" class="drop" for="file">
+        <span id="drop-text">Drop a file here or click to choose one</span>
+        <small id="limits" class="muted"></small>
+        <input id="file" type="file" required>
+      </label>
+
+      <div class="row">
+        <div class="field">
+          <label for="language">Language</label>
+          <select id="language"><option value="">Auto-detect</option></select>
+        </div>
+        <div class="field grow">
+          <label for="hotwords">Names and terms (optional)</label>
+          <input id="hotwords" type="text" maxlength="500" autocomplete="off"
+                 placeholder="Names, places and jargon the model should expect">
+        </div>
+      </div>
+
+      <button id="submit" type="submit">Transcribe</button>
+      <progress id="upload-progress" max="100" value="0" hidden aria-label="Upload progress"></progress>
+    </form>
+
+    <section id="job" hidden aria-labelledby="job-title">
+      <h2 id="job-title">Transcription</h2>
+      <p id="job-file" class="muted"></p>
+      <p id="job-status" role="status" aria-live="polite"></p>
+      <progress id="job-progress" max="100" value="0" hidden aria-label="Transcription progress"></progress>
+      <p id="partial" class="partial" dir="auto" hidden></p>
+
+      <div class="row actions">
+        <button id="cancel" type="button" hidden>Cancel</button>
+        <button id="delete" type="button">Delete</button>
+      </div>
+
+      <div id="result" hidden>
+        <p id="meta" class="meta"></p>
+        <div id="downloads" class="row actions" aria-label="Downloads"></div>
+        <audio id="audio" controls hidden></audio>
+        <video id="video" controls playsinline hidden></video>
+        <ol id="segments" class="segments"></ol>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

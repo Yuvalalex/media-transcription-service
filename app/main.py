@@ -8,10 +8,15 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from app.api.middleware import BodySizeLimitMiddleware, RequestIdMiddleware
-from app.api.routes import router
+from app.api.middleware import (
+    BodySizeLimitMiddleware,
+    RequestIdMiddleware,
+    SecurityHeadersMiddleware,
+)
+from app.api.routes import STATIC_DIR, router
 from app.config import Settings, get_settings
 from app.engines import build_engine
 from app.engines.base import Engine
@@ -105,8 +110,10 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None) -
         return _error_response(request, 400, "invalid_request", message)
 
     app.include_router(router)
+    app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
     # Starlette runs the last-added middleware first: request id wraps the size limit.
     app.add_middleware(BodySizeLimitMiddleware, max_bytes=settings.max_upload_bytes + 1024 * 1024)
+    app.add_middleware(SecurityHeadersMiddleware)
     app.add_middleware(RequestIdMiddleware)
     return app
 

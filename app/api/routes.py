@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
+from pathlib import Path
 from typing import Annotated, Literal
 from urllib.parse import quote
 
 from fastapi import APIRouter, File, Form, Request, Response, UploadFile, status
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
 
 from app.api.schemas import API, ConfigOut, JobOut, LimitsOut, ModelsOut, ReadyOut
 from app.config import ALLOWED_EXTENSIONS, Settings
@@ -22,6 +23,7 @@ from app.services.jobs import JobService
 router = APIRouter()
 api = APIRouter(prefix=API, tags=["transcriptions"])
 
+STATIC_DIR = Path(__file__).resolve().parents[1] / "static"
 CHUNK = 1024 * 1024
 ExportFormat = Literal["txt", "srt", "vtt", "json"]
 
@@ -45,6 +47,11 @@ async def _job_out(jobs: JobService, job_id: str) -> JobOut:
     job = await jobs.get(job_id)
     position = await jobs.queue_position(job_id) if job.status is JobStatus.QUEUED else None
     return JobOut.from_job(job, position)
+
+
+@router.get("/", include_in_schema=False)
+async def index() -> FileResponse:
+    return FileResponse(STATIC_DIR / "index.html")
 
 
 @router.get("/health", tags=["ops"], summary="Liveness: 200 while the process is alive")
