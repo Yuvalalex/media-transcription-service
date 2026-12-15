@@ -12,6 +12,7 @@ import pytest
 from app.config import Settings
 from app.domain.models import Job, JobStatus
 from app.engines.fake import FakeEngine
+from app.engines.routing import RoutingEngine
 from app.errors import Conflict, ModelUnavailable, NotFound, QueueFull
 from app.services.clock import Clock
 from app.services.jobs import JobService, NewJob
@@ -369,3 +370,21 @@ async def test_concurrent_submits_cannot_exceed_queue_size(make_service, tone, t
 
     assert sum(isinstance(r, QueueFull) for r in results) == 1
     assert sum(isinstance(r, Job) for r in results) == 1
+
+
+async def test_degraded_transcript_is_not_served_from_cache_after_restart(  # type: ignore[no-untyped-def]
+    make_service, tone
+) -> None:
+    broken = FakeEngine(model_name="ivrit", load_error=RuntimeError("no such repo"))
+    slow_general = FakeEngine(model_name="turbo", load_delay=0.2)
+    degraded = await make_service(RoutingEngine(slow_general, broken), start=False)
+    await degraded.start()
+    queued = await submit(degraded, tone, sha256="same")  # accepted while still `loading`
+    await wait_for(degraded, queued.id, JobStatus.COMPLETED)
+    await degraded.stop(grace=1)
+
+    healthy_engine = RoutingEngine(FakeEngine(model_name="turbo"), FakeEngine(model_name="ivrit"))
+    healthy = await make_service(healthy_engine)
+    again = await submit(healthy, tone, sha256="same")
+
+    assert again.status is JobStatus.QUEUED

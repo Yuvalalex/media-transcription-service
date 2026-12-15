@@ -84,6 +84,7 @@ class JobService:
         self._tasks: list[asyncio.Task[None]] = []
         self._model_state: ModelState = "loading"
         self._loaded = asyncio.Event()
+        self._degraded = False  # the engine dropped a model at load: its transcripts are not cached
         self._accepting = False
         self._shutting_down = False
         self._admission = asyncio.Lock()
@@ -266,8 +267,11 @@ class JobService:
 
     async def _load_model(self) -> None:
         started = time.perf_counter()
+        configured = list(self.engine.model_names)
         try:
             await asyncio.to_thread(self.engine.load)
+            # A job queued while loading, or before a restart, carries a key for `configured`.
+            self._degraded = list(self.engine.model_names) != configured
         except Exception:
             self._model_state = "failed"
             log.exception("model.load_failed", models=self.engine.model_names)
@@ -348,7 +352,8 @@ class JobService:
         else:
             elapsed = time.perf_counter() - began
             await asyncio.to_thread(self.repo.complete, job_id, transcript,
-                                    finished_at=self.now(), processing_sec=elapsed)  # fmt: skip
+                                    finished_at=self.now(), processing_sec=elapsed,
+                                    cacheable=not self._degraded)  # fmt: skip
             log.info(
                 "job.completed",
                 job_id=job_id,

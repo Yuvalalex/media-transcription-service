@@ -87,8 +87,15 @@ class JobRepository:
         return result.rowcount == 1
 
     def complete(
-        self, job_id: str, transcript: Transcript, *, finished_at: datetime, processing_sec: float
+        self,
+        job_id: str,
+        transcript: Transcript,
+        *,
+        finished_at: datetime,
+        processing_sec: float,
+        cacheable: bool = True,
     ) -> bool:
+        extra = {} if cacheable else {"content_key": None}  # never a cache source (ADR 0016)
         return self.transition(
             job_id,
             JobStatus.PROCESSING,
@@ -98,6 +105,7 @@ class JobRepository:
             progress=1.0,
             finished_at=finished_at,
             processing_sec=round(processing_sec, 3),
+            **extra,
         )
 
     def fail(self, job_id: str, code: str, message: str, *, finished_at: datetime) -> bool:
