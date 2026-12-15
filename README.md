@@ -280,13 +280,18 @@ The ivrit-ai model cuts Hebrew WER by about 12 points (about 37% relative) at th
 
 ### Speed smoke check (jfk.flac)
 
-Measured with `make benchmark` on `tests/data/jfk.flac` (11 s of English), Apple M-series CPU, int8, `scripts/benchmark.py` (no server). RTF is processing time divided by audio duration (lower is faster); "incl. load" adds the model load. WER is against the known JFK text.
+Measured with `make benchmark MODELS=tiny,base,small,large-v3-turbo` on `tests/data/jfk.flac` (11 s of English), Apple M1 (8 cores) CPU, int8, `scripts/benchmark.py` (no server). RTF is processing time divided by audio duration (lower is faster); "incl. load" adds the model load. WER is against the known JFK text.
 
 | Model | Load (s) | RTF (warm) | RTF (incl. load) | WER |
 |-------|----------|------------|------------------|-----|
-| tiny | 1.0 | 0.16 | 0.25 | 0.0% |
+| tiny | 1.4 | 0.13 | 0.25 | 0.0% |
+| base | 13.4 | 0.11 | 1.33 | 0.0% |
+| small | 1.2 | 0.25 | 0.35 | 0.0% |
+| large-v3-turbo (default) | 2.7 | 0.50 | 0.75 | 0.0% |
 
-large-v3-turbo int8 measured earlier on the same machine: RTF about 0.96 on jfk including cold start. One 11-second clip is a smoke check, not a benchmark: the tiny RTF ranged from 0.04 to 0.17 over four runs, and is dominated by fixed costs at this length. Run `make benchmark MODELS=tiny,small,large-v3-turbo` for the other rows.
+Read it as a smoke check, not a benchmark: one 11-second clip is dominated by fixed costs (tiny's RTF ranged 0.04 to 0.17 over repeated runs), the base load time includes its first download, and a clean clip gives every model 0% WER. Inside Docker Desktop on the same Mac, large-v3-turbo ran at RTF about 2.6 (the Linux VM gets fewer cores). Hebrew routing (ivrit-ai) is not in this table: jfk is English, and a Hebrew WER set is listed under next steps. ctranslate2 also reports an experimental Apple MPS backend that may be faster on Apple Silicon; it is not wired in.
+
+**Stress test** (`make test-long`, fake engine, real ffmpeg): a 2-hour upload kept `/health` under 14 ms across 149 checks with 29 MB peak-RSS growth; a file probed at exactly 7200 s is accepted and one at 7201 s is rejected with `media_too_long`; a cancel mid-transcription reached `cancelled` in 0.06 s.
 
 ## Trade-offs and assumptions
 
