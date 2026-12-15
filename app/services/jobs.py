@@ -8,7 +8,6 @@ and the content cache. Nothing outside this module touches a running job.
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import hashlib
 import threading
 import time
@@ -23,6 +22,7 @@ from pydantic import BaseModel
 from app.config import Settings
 from app.domain.models import Job, JobStatus, Segment
 from app.engines.base import Engine, TranscriptionStopped
+from app.engines.routing import RoutingEngine
 from app.errors import Conflict, MediaUnreadable, ModelUnavailable, NotFound, QueueFull
 from app.logging import get_logger
 from app.services.clock import Clock, system_clock
@@ -123,8 +123,12 @@ class JobService:
         for task in self._tasks:
             task.cancel()
         for task in self._tasks:
-            with contextlib.suppress(asyncio.CancelledError, Exception):
+            try:
                 await task
+            except asyncio.CancelledError:  # we just cancelled it
+                pass
+            except Exception:
+                log.exception("jobs.task_failed_on_stop", task=task.get_name())
         self._tasks.clear()
 
     async def wait_until_loaded(self) -> None:
@@ -143,6 +147,14 @@ class JobService:
     @property
     def model_state(self) -> ModelState:
         return self._model_state
+
+    @property
+    def model_pair(self) -> tuple[str, str | None]:
+        """The general model and the Hebrew model (`None` without Hebrew routing), for `/config`."""
+        if isinstance(self.engine, RoutingEngine):
+            hebrew = self.engine.hebrew
+            return self.engine.general.model_names[0], hebrew.model_names[0] if hebrew else None
+        return self.engine.model_names[0], None
 
     # ---- commands ---------------------------------------------------------------------------
 
@@ -331,7 +343,7 @@ class JobService:
             raise
         deadline = self.clock.monotonic() + deadline_seconds(job.duration_sec)
         wav = self.files.work_path(job_id)
-        media = self.files.uploads_dir / job.stored_name
+        media = self.files.media_path(job_id, Path(job.stored_name).suffix)
         tracker = _ProgressTracker(self.repo, self.clock, job_id, job.duration_sec)
         began = time.perf_counter()
         try:

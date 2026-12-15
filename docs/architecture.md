@@ -85,6 +85,7 @@ All under `/api/v1` except `/health` and `/ready`. OpenAPI at `/docs`. Errors: `
 |------|--------------|------|
 | 400 | `invalid_request` | missing file, unknown language or format |
 | 404 | `not_found` | unknown, deleted or expired id |
+| 405 | `invalid_request` | method not allowed on a known path |
 | 409 | `not_ready` | download before completion |
 | 409 | `conflict` | cancel of a terminal job |
 | 413 | `file_too_large` | over `MAX_UPLOAD_MB` |

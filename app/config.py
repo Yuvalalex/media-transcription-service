@@ -69,14 +69,6 @@ class Settings(BaseSettings):
         return self.max_upload_mb * 1024 * 1024
 
     @property
-    def uploads_dir(self) -> Path:
-        return self.data_dir / "uploads"
-
-    @property
-    def work_dir(self) -> Path:
-        return self.data_dir / "work"
-
-    @property
     def db_path(self) -> Path:
         return self.data_dir / "jobs.db"
 
