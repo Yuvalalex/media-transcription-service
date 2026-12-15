@@ -108,9 +108,14 @@ def run_fleurs(
     seed: int,
     *,
     draft: str = "",
+    threshold: float = 0.5,
 ) -> dict[str, Any]:
     settings = Settings(
-        model_name=model, draft_model_name=draft, hebrew_model_name="", log_json=False
+        model_name=model,
+        draft_model_name=draft,
+        cascade_word_probability=threshold,
+        hebrew_model_name="",
+        log_json=False,
     )
     media = Media()
     engine = build_engine(settings)
@@ -150,6 +155,7 @@ def run_fleurs(
         "language": language,
         "model": model,
         "draft_model": draft,
+        "cascade_threshold": threshold if draft else None,
         "escalated_share": escalated,
         "clips": len(rows),
         "wer": jiwer.wer(refs, hyps),
@@ -183,19 +189,25 @@ def fleurs_main(args: argparse.Namespace) -> int:
     models = {"he_il": args.he_models, "en_us": args.en_models}
     settings = Settings(log_json=False)
     runs: list[dict[str, Any]] = []
+    # Without a draft model the threshold means nothing: one run per model.
+    thresholds = [0.5]
+    if args.draft_model:
+        thresholds = [float(t) for t in args.cascade_threshold.split(",")]
     with tempfile.TemporaryDirectory() as tmp:
         for lang in (x.strip() for x in args.langs.split(",") if x.strip()):
             language, norm = FLEURS[lang]
             clips = _fetch_clips(lang, args.n, args.seed, Path(tmp) / lang)
             for model in (m.strip() for m in models[lang].split(",") if m.strip()):
-                runs.append(
-                    run_fleurs(model, language, clips, norm, args.seed, draft=args.draft_model)
-                )
+                for t in thresholds:
+                    args_ = (model, language, clips, norm, args.seed)
+                    runs.append(run_fleurs(*args_, draft=args.draft_model, threshold=t))
     print("| Language | Model | Clips | WER [95% CI] | CER | RTF | Load s | Escalated |")
     print("|----------|-------|-------|--------------|-----|-----|--------|-----------|")
     for r in runs:
         lo, hi = r["wer_ci95"]
-        name = f"{r['draft_model']} -> {r['model']}" if r["draft_model"] else r["model"]
+        name = r["model"]
+        if r["draft_model"]:
+            name = f"{r['draft_model']} -> {name} @{r['cascade_threshold']}"
         share = "-" if r["escalated_share"] is None else f"{r['escalated_share']:.0%}"
         print(
             f"| {r['language']} | {name} | {r['clips']} | {r['wer']:.1%} "
@@ -227,6 +239,11 @@ def main() -> int:
     parser.add_argument("--en-models", default="large-v3-turbo")
     parser.add_argument(
         "--draft-model", default="", help="fleurs: DRAFT_MODEL_NAME; each model then refines it"
+    )
+    parser.add_argument(
+        "--cascade-threshold",
+        default="0.5",
+        help="fleurs with --draft-model: comma list of CASCADE_WORD_PROBABILITY, one row each",
     )
     parser.add_argument("--n", type=int, default=40, help="fleurs: clips per language")
     parser.add_argument("--seed", type=int, default=0)

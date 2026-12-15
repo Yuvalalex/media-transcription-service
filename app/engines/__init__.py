@@ -47,6 +47,10 @@ def build_engine(settings: Settings) -> Engine:
 
     general: DetectingEngine = whisper(settings.model_name)
     if settings.draft_model_name:  # ADR 0018: the general route only; Hebrew stays single-model
-        general = CascadeEngine(draft=whisper(settings.draft_model_name), refine=general)
+        general = CascadeEngine(
+            draft=whisper(settings.draft_model_name),
+            refine=general,
+            word_probability=settings.cascade_word_probability,
+        )
     hebrew = whisper(settings.hebrew_model_name) if settings.hebrew_model_name else None
     return RoutingEngine(general, hebrew)

@@ -26,7 +26,7 @@ The domain language of this service. Use these words in code, tests, logs and do
 
 **Draft model / refine model**: the two models of the cascade (ADR 0018). The draft model (`DRAFT_MODEL_NAME`, small) transcribes the whole file; the refine model (`MODEL_NAME`, large) re-reads only the unsure runs. Off when `DRAFT_MODEL_NAME` is empty. Done by `CascadeEngine`.
 
-**Unsure run**: consecutive draft segments that carry a **segment flag**. The refine model reads it with 1 s of audio on each side (clamped to the confident neighbours) and its text replaces the draft only if its mean word probability is at least the draft's. A replaced segment records `refined_by`, the refine model's name.
+**Unsure run**: consecutive draft segments that carry a **segment flag** or contain a word with probability below `CASCADE_WORD_PROBABILITY`. The refine model reads it with 1 s of audio on each side (clamped to the confident neighbours) and its text replaces the draft only if its mean word probability is at least the draft's. A replaced segment records `refined_by`, the refine model's name.
 
 **Language detection**: the general model reading the first 30 s of speech and naming its language and probability. Runs only when the job has no requested language.
 

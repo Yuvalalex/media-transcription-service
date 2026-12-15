@@ -38,6 +38,16 @@ def unsure(start: float, end: float, text: str = "Unsure.", prob: float = 0.9) -
     return Segment(id=0, start=start, end=end, text=text, avg_logprob=-2.0, words=[word])
 
 
+def shaky(start: float, end: float, text: str = "Shaky.") -> Segment:
+    """No segment flag (mean word probability 0.65), but one word at 0.4."""
+    middle = (start + end) / 2
+    words = [
+        Word(word=" Shaky", start=start, end=middle, probability=0.9),
+        Word(word=" word.", start=middle, end=end, probability=0.4),
+    ]
+    return Segment(id=0, start=start, end=end, text=text, avg_logprob=-0.2, words=words)
+
+
 class SliceRecorder(FakeEngine):
     """A refine engine that records the slice it was given while the file still exists."""
 
@@ -86,6 +96,27 @@ def test_only_unsure_runs_reach_the_refine_model(wav: Path) -> None:
 
     # Two unsure segments in a row are one run; the later lone one is another.
     assert len(refiner.slices) == 2
+
+
+def test_an_unflagged_segment_with_one_weak_word_is_escalated(wav: Path) -> None:
+    engine, refiner = cascade([sure(0, 1), shaky(1, 2)], [sure(0, 1, "Fixed.")])
+
+    transcript = engine.transcribe(wav, "en", _noop, _never)
+
+    assert len(refiner.slices) == 1
+    assert [s.refined_by for s in transcript.segments] == [None, "turbo"]
+
+
+def test_a_low_word_probability_threshold_escalates_nothing(wav: Path) -> None:
+    refiner = recorder([sure(0, 1, "Fixed.")])
+    drafter = FakeEngine("small", script=[shaky(0, 1)])
+    engine = CascadeEngine(drafter, refiner, word_probability=0.01)
+    engine.load()
+
+    transcript = engine.transcribe(wav, "en", _noop, _never)
+
+    assert refiner.slices == []
+    assert [s.text for s in transcript.segments] == ["Shaky."]
 
 
 def test_all_confident_draft_never_calls_the_refine_model(wav: Path) -> None:
@@ -292,9 +323,15 @@ def test_without_a_draft_model_the_general_route_is_a_plain_engine() -> None:
 
 
 def test_with_a_draft_model_the_general_route_is_a_cascade() -> None:
-    settings = Settings(model_name="turbo", draft_model_name="small", hebrew_model_name="ivrit")
+    settings = Settings(
+        model_name="turbo",
+        draft_model_name="small",
+        hebrew_model_name="ivrit",
+        cascade_word_probability=0.7,
+    )
     engine = build_engine(settings)
 
     assert isinstance(engine, RoutingEngine)
     assert isinstance(engine.general, CascadeEngine)
+    assert engine.general.word_probability == 0.7
     assert engine.model_names == ["turbo", "small", "ivrit"]

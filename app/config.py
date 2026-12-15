@@ -34,6 +34,8 @@ class Settings(BaseSettings):
     hebrew_model_name: str = "ivrit-ai/whisper-large-v3-turbo-ct2"
     # ADR 0018: a small model drafts, `model_name` refines the unsure spans; empty = off.
     draft_model_name: str = ""
+    # ADR 0018: a draft segment with any word below this probability goes to the refine model.
+    cascade_word_probability: float = Field(default=0.5, gt=0, le=1)
     device: Literal["cpu", "cuda", "auto"] = "cpu"
     compute_type: str = "int8"
     cpu_threads: int = Field(default=0, ge=0)

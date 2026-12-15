@@ -33,7 +33,14 @@ def test_environment_overrides(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.mark.parametrize(
     ("name", "value"),
-    [("MAX_UPLOAD_MB", "0"), ("WORKER_CONCURRENCY", "0"), ("DEVICE", "tpu"), ("LOG_LEVEL", "loud")],
+    [
+        ("MAX_UPLOAD_MB", "0"),
+        ("WORKER_CONCURRENCY", "0"),
+        ("DEVICE", "tpu"),
+        ("LOG_LEVEL", "loud"),
+        ("CASCADE_WORD_PROBABILITY", "0"),
+        ("CASCADE_WORD_PROBABILITY", "1.5"),
+    ],
 )
 def test_invalid_values_are_rejected(
     monkeypatch: pytest.MonkeyPatch, name: str, value: str

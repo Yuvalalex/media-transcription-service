@@ -22,9 +22,12 @@ PROMPT_CHARS = 200  # emitted text carried into the refine model as `prompt`
 
 
 class CascadeEngine:
-    def __init__(self, draft: Engine, refine: DetectingEngine) -> None:
+    def __init__(
+        self, draft: Engine, refine: DetectingEngine, *, word_probability: float = 0.5
+    ) -> None:
         self.draft: Engine | None = draft
         self.refine = refine
+        self.word_probability = word_probability
         # TRADE-OFF: cumulative and unsynchronised, read only by the benchmark; production
         # would export a metric (upgrade when the share must be watched per job).
         self.escalated_seconds = 0.0
@@ -104,7 +107,8 @@ class _Pass:
 
     def on_draft_segment(self, draft: Segment) -> None:
         segment = flag_segment(draft)
-        if segment.flags:
+        weakest = min((w.probability for w in segment.words), default=1.0)
+        if segment.flags or weakest < self.engine.word_probability:
             self.run.append(segment)
             return
         self._flush(next_start=segment.start)

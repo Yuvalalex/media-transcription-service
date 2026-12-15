@@ -32,5 +32,10 @@ v1 cascades the general route only. The multilingual `small` model is weak in He
 - Risk: a small model can be confidently wrong, and those spans are never escalated. The benchmark's WER, not the flags, is the check.
 - Risk: seams. Clamping to confident neighbours and the midpoint rule keep them clean; a regression test covers a run at the start, middle and end of a file.
 
+## Amendment (2026-12-15)
+The first real benchmark (FLEURS en_us, n=40, `small` -> `large-v3-turbo`) escalated 0 % of the audio: WER 6.3 % at RTF 0.16, against 4.8 % at RTF 0.46 for turbo alone. `flag_segment` looks at the segment-level `avg_logprob` and the mean word probability, and neither fires on clean read speech, even when `small` gets single words wrong.
+
+Escalation is therefore word-level. A draft segment is unsure when it has any segment flag **or** any word with probability below `CASCADE_WORD_PROBABILITY` (default 0.5, validated `0 < x <= 1`). `CascadeEngine` takes the value as a constructor argument; `flag_segment` and its ADR 0014 thresholds are unchanged. `make benchmark` takes `--cascade-threshold` (a comma list) and reports one row per value, so the README can show the WER / RTF / escalated-share curve and the chosen point. The default stays 0.5 until that sweep picks one.
+
 ## Tests (red first)
 `tests/unit/test_cascade.py` with two `FakeEngine`s: only flagged runs reach the refine engine; timestamps are shifted by the window start; ids stay contiguous; a worse refinement keeps the draft; `should_stop` during a refine stops the job; with `DRAFT_MODEL_NAME=""` the cascade is not built.
