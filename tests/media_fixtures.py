@@ -35,6 +35,15 @@ def long_silence(path: Path, seconds: int = 7200) -> Path:
     return path
 
 
+def exact_silence(path: Path, seconds: int) -> Path:
+    """8 kHz mono FLAC: STREAMINFO holds the sample count, so ffprobe reports exactly `seconds`."""
+    _ffmpeg(
+        *("-f", "lavfi", "-i", "anullsrc=r=8000:cl=mono", "-t", str(seconds)),
+        *("-c:a", "flac", str(path)),
+    )
+    return path
+
+
 def video_without_audio(path: Path, seconds: float = 1.0) -> Path:
     _ffmpeg(
         "-f",
