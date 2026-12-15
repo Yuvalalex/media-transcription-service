@@ -248,6 +248,7 @@ def test_the_transcript_direction_follows_the_transcript_not_the_ui_language(
 
     expect(page.locator("#job-status")).to_have_text("הושלם")
     expect(page.locator("#segments")).to_have_attribute("dir", "ltr")
+    expect(page.locator("#segments")).to_have_attribute("lang", "en")
     expect(page.locator("html")).to_have_attribute("dir", "rtl")
 
 
