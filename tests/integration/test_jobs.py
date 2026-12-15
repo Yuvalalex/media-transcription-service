@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncIterator, Callable
+import threading
+from collections.abc import AsyncIterator, Callable, Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -84,6 +85,14 @@ async def make_service(
     yield build  # type: ignore[misc]
     for service in services:
         await service.stop(grace=1)
+
+
+@pytest.fixture
+def held_engine(make_service: object) -> Iterator[FakeEngine]:
+    """A model that stays "loading" so jobs stay queued; released before make_service stops."""
+    gate = threading.Event()
+    yield FakeEngine(load_gate=gate)
+    gate.set()
 
 
 async def submit(service: JobService, tone: Path, **fields: object) -> Job:
@@ -217,8 +226,8 @@ async def test_progress_and_partial_segments_rise(make_service, tone, clock) -> 
     assert seen == sorted(seen) or (await service.get(job.id)).status is JobStatus.COMPLETED
 
 
-async def test_capacity_counts_queued_jobs(make_service, tone) -> None:  # type: ignore[no-untyped-def]
-    service = await make_service(FakeEngine(load_delay=2), start=False)
+async def test_capacity_counts_queued_jobs(make_service, tone, held_engine) -> None:  # type: ignore[no-untyped-def]
+    service = await make_service(held_engine, start=False)
     await service.start()
     for _ in range(3):
         await submit(service, tone)
@@ -272,8 +281,10 @@ async def test_ready_state_reports_downloaded_mb_only_while_loading(  # type: ig
     assert service.ready.downloaded_mb is None
 
 
-async def test_restart_recovers_interrupted_and_queued_jobs(make_service, tone, settings) -> None:  # type: ignore[no-untyped-def]
-    first = await make_service(FakeEngine(load_delay=2), start=False)
+async def test_restart_recovers_interrupted_and_queued_jobs(  # type: ignore[no-untyped-def]
+    make_service, tone, settings, held_engine
+) -> None:
+    first = await make_service(held_engine, start=False)
     await first.start()
     queued = await submit(first, tone)
     stuck = await submit(first, tone)
@@ -400,8 +411,10 @@ async def test_stop_leaves_waiting_jobs_queued(make_service, tone, settings) -> 
     assert waiting.status is JobStatus.QUEUED
 
 
-async def test_concurrent_submits_cannot_exceed_queue_size(make_service, tone, tmp_path) -> None:  # type: ignore[no-untyped-def]
-    service = await make_service(FakeEngine(load_delay=2), start=False, max_queue_size=1)
+async def test_concurrent_submits_cannot_exceed_queue_size(  # type: ignore[no-untyped-def]
+    make_service, tone, tmp_path, held_engine
+) -> None:
+    service = await make_service(held_engine, start=False, max_queue_size=1)
     await service.start()
 
     def new_job(name: str) -> NewJob:

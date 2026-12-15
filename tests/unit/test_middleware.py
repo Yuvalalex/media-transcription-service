@@ -4,11 +4,12 @@ from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
 
 from app.config import Settings
+from app.engines.fake import FakeEngine
 from app.main import create_app
 
 
 def _app_with_echo(settings: Settings) -> FastAPI:
-    app = create_app(settings)
+    app = create_app(settings, FakeEngine())
 
     @app.post("/echo")
     async def echo(request: Request) -> dict[str, int]:

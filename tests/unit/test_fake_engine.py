@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import threading
 from pathlib import Path
 
 import pytest
@@ -7,6 +8,20 @@ import pytest
 from app.domain.models import Segment
 from app.engines.base import TranscriptionStopped
 from app.engines.fake import FakeEngine
+
+
+def test_load_waits_for_the_gate() -> None:
+    gate = threading.Event()
+    engine = FakeEngine(load_gate=gate)
+    loader = threading.Thread(target=engine.load)
+    loader.start()
+
+    loader.join(timeout=0.1)
+    assert engine.loaded is False
+
+    gate.set()
+    loader.join(timeout=2)
+    assert engine.loaded is True
 
 
 def test_reports_each_segment_and_returns_transcript() -> None:

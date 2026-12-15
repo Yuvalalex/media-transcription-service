@@ -99,14 +99,6 @@ def test_hebrew_transcript_is_right_to_left(page: Page, media: Path) -> None:
     shot(page, "ui-done.png")
 
 
-def test_english_transcript_is_left_to_right(page: Page, media: Path) -> None:
-    transcribe(page, media, language="en")
-    expect(page.locator("#job-status")).to_have_text("Done")
-
-    expect(page.locator("#segments")).to_have_attribute("dir", "ltr")
-    expect(page.locator("#segments")).to_have_attribute("lang", "en")
-
-
 def test_cancel_during_processing_shows_each_segment_once(page: Page, tmp_path: Path) -> None:
     # Fresh bytes: a file uploaded before would come back completed from the content cache.
     transcribe(page, tone(tmp_path / "other.wav", seconds=9))

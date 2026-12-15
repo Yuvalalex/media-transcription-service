@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import threading
 from collections.abc import AsyncIterator, Callable
 from pathlib import Path
 
@@ -37,10 +38,12 @@ async def intake(tmp_path: Path) -> AsyncIterator[Intake]:
     settings = Settings(data_dir=tmp_path / "data", max_upload_mb=1, max_duration_sec=5,
                         rate_limit_per_minute=3, log_json=False)  # fmt: skip
     files = FileStore(settings.data_dir)
-    jobs = JobService(JobRepository(settings.db_path), FakeEngine(load_delay=1), Media(), files,
+    gate = threading.Event()
+    jobs = JobService(JobRepository(settings.db_path), FakeEngine(load_gate=gate), Media(), files,
                       settings=settings)  # fmt: skip
     await jobs.start()
     yield Intake(jobs, files, Media(), RateLimiter(settings.rate_limit_per_minute), settings)
+    gate.set()
     await jobs.stop(grace=0)
 
 

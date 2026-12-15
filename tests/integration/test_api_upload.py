@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -135,10 +136,12 @@ def test_429_rate_limited(small_client: TestClient, tmp_path: Path) -> None:
 def test_503_queue_full(tmp_path: Path) -> None:
     settings = Settings(data_dir=tmp_path / "data", max_queue_size=1, log_json=False,
                         log_level="WARNING")  # fmt: skip
-    with TestClient(create_app(settings, FakeEngine(load_delay=2))) as client:
+    gate = threading.Event()
+    with TestClient(create_app(settings, FakeEngine(load_gate=gate))) as client:
         assert _upload(client, fx.tone(tmp_path / "a.wav")).status_code == 202
 
         response = _upload(client, fx.tone(tmp_path / "b.wav"))
+        gate.set()
 
     assert response.status_code == 503
     assert _error(response) == "queue_full"

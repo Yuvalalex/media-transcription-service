@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import threading
 import time
 
 import pytest
@@ -23,10 +24,12 @@ def test_ready_while_the_model_loads_is_503_with_downloaded_mb(
     settings: Settings, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr("app.services.jobs.LOAD_HEARTBEAT_SEC", 0.05)
-    with TestClient(create_app(settings, FakeEngine(load_delay=1.0))) as client:
+    gate = threading.Event()
+    with TestClient(create_app(settings, FakeEngine(load_gate=gate))) as client:
         loading = client.get("/ready")
         time.sleep(0.3)
         later = client.get("/ready")
+        gate.set()
         wait_ready(client)
         done = client.get("/ready")
 
