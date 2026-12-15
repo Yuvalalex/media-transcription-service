@@ -34,3 +34,8 @@ Stays out: HTTP, upload checks and saving (ADR 0012), SQL (`JobRepository`), sub
 - Routes call only `JobService` and `Intake`.
 - Tests: `tests/integration/test_jobs.py` drives `JobService` with `FakeEngine` (configurable segment delay and failure), a temp SQLite, a temp dir and a fake clock. It covers cancel while queued, cancel during processing, cancel racing pickup, deadline, engine error, restart recovery, capacity, cleanup. These replace the plan's `test_worker.py`, `test_restart.py` and `test_cleanup.py`; `test_state_machine.py` and `test_repository.py` stay.
 - The fake clock is the one new dependency; it is how deadline and TTL tests run in milliseconds.
+
+## Amendment (code is the source of truth)
+- `ensure_capacity` is `async def` (it reads the queued count from SQLite via `asyncio.to_thread`); `Intake` awaits it.
+- `submit` takes a `NewJob` (media path, filename, size, duration, sha256, language, hotwords), not `StoredMedia`, and also serves the content cache (ADR 0016).
+- Added: `queue_position`, `cleanup_expired`, `model_state`, `wait_until_loaded`.

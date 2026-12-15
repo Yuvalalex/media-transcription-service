@@ -27,6 +27,21 @@ Load the skill before the step it covers, and name the skills you used when you 
 | Packaging a workflow we repeat | `anthropic-skills:skill-creator` |
 | Generated visuals (README banner) | `anthropic-skills:algorithmic-art` |
 
+## Model split (Yuval's standing rule)
+
+Cheaper models write the code; Opus orchestrates and is the gate.
+
+- **Sonnet 5.5 subagents** (`Agent`, `model: sonnet`) implement: features, tests, docs, refactors. **Haiku 5.5** (`model: haiku`) takes mechanical work: renames, formatting, lint fixes, boilerplate.
+- **Opus** plans the stage, writes each brief (goal, files, ADRs to honour, done = `make lint test` green), and never ships a subagent's diff unread: it reviews the diff against the ADRs and invariants, reruns `make lint test` itself, and sends findings back to the same subagent until it is clean.
+- Opus edits code directly only for a fix of a few lines found while reviewing.
+
+## Tool hygiene (Yuval's standing rule; applies to subagents too)
+
+- Change files only with the Edit and Write tools. Shell `sed`, heredocs and `python3 -` scripts are for reading, never for edits.
+- Run every Python command through `uv run`. The system `python3` is 3.9 and cannot import this project.
+- Every edit ends formatted and fixed: run `uv run ruff check --fix . && uv run ruff format .` before handing back. The pre-commit hooks (`uv run pre-commit install`) enforce it on each commit.
+- Start each stage in a fresh session (or `/clear`) with this file and the stage plan as context, so a stage never straddles a context compaction.
+
 ## Architecture in one screen
 
 Layers, each importing only from layers below it:
