@@ -1,6 +1,6 @@
 # Glossary
 
-The domain language of this service. Use these words in code, tests, logs and docs.
+The domain language of this service. Use these words in code, tests, logs and docs. New to speech recognition or backend terms (Whisper, WER, 202, Docker)? Read [docs/guides/start-here.md](docs/guides/start-here.md) first.
 
 **Media file**: the audio or video file a user uploads. Stored on disk as `{job_id}{ext}` and deleted when processing ends. _Avoid_: upload (that is the HTTP action), input.
 
@@ -38,7 +38,7 @@ The domain language of this service. Use these words in code, tests, logs and do
 
 **Transcript**: the result of a completed job: language, language probability, `routed_by`, the model that ran, duration, full text and segments. Stored as `result_json`; its JSON shape follows OpenAI's `verbose_json`.
 
-**Export format**: a rendering of a transcript for download: `txt`, `srt`, `vtt` (and `json` if approved). Pure functions in `domain/formats.py`.
+**Export format**: a rendering of a transcript for download: `txt`, `srt`, `vtt`, `json`. Pure functions in `domain/formats.py`.
 
 **Worker**: a background asyncio task inside `JobService` that takes job ids from the queue and runs one job at a time. `WORKER_CONCURRENCY` workers share one loaded model.
 

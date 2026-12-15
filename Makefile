@@ -5,7 +5,7 @@ MODELS ?= tiny,small
 N ?= 40
 PRELOAD_PY := from app.config import Settings; from app.engines import build_engine; build_engine(Settings()).load()
 
-.PHONY: help up down logs test e2e browser test-long lint fmt benchmark benchmark-wer preload models tradeoffs docker-build
+.PHONY: help up down logs test e2e browser test-long lint fmt benchmark benchmark-wer preload models tradeoffs docker-build demo
 
 help: ## List targets
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-12s %s\n", $$1, $$2}'
@@ -55,6 +55,11 @@ models: ## Download the models into the Docker hf-cache volume, so 'make up' sta
 
 tradeoffs: ## Regenerate the trade-off table in README.md from the TRADE-OFF comments
 	$(UV) run python -m scripts.tradeoffs --update README.md
+
+demo: ## Record the README demo (service must be up): docs/demo/demo.mp4 and demo.gif
+	$(UV) run python -m scripts.demo.fetch_clips
+	$(UV) run python -m scripts.demo.record
+	scripts/demo/encode.sh
 
 docker-build: ## Build the image only
 	docker build -t media-transcription-service:latest .

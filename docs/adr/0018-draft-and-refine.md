@@ -1,6 +1,6 @@
 # 0018. Draft with a small model, refine only the unsure spans with the large one
 
-Status: Proposed (2026-12-15). Code waits for Yuval's approval and lands after the UI rounds. Builds on [0013](0013-language-routing.md) (routing) and [0014](0014-decoding-profile.md) (quality flags).
+Status: Accepted (2026-12-15, Yuval). Off by default until the benchmark below supports turning it on. Builds on [0013](0013-language-routing.md) (routing) and [0014](0014-decoding-profile.md) (quality flags).
 
 ## Context
 On CPU the large model is the bottleneck: most of a recording is clear speech that a small model gets right, and the large model's extra accuracy matters only on the hard spans (accents, overlap, noise, names). The service already knows which spans are hard: every segment carries `avg_logprob`, per-word `probability`, and the flags from `domain/quality.py` (`low_confidence`, `possible_hallucination`).

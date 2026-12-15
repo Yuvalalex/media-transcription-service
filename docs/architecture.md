@@ -1,6 +1,8 @@
 # Architecture
 
-One process in one container (ADR 0001). Words in **bold** are defined in `GLOSSARY.md`.
+One process in one container (ADR 0001). Words in **bold** are defined in `GLOSSARY.md`. New to the field? Start with [the from-zero guide](guides/start-here.md).
+
+**In short.** A user uploads a file. The service checks it at once and either rejects it or stores it as a job in a SQLite table. A background worker takes jobs one at a time, converts the audio to a standard format with ffmpeg, and lets a speech model turn it into timed text. The user polls the job to see progress, then downloads the transcript. The code is split into five layers, and each layer may only call the ones below it. That keeps the HTTP code, the business rules, the database and the model independent of one another.
 
 ## Layers
 
@@ -9,23 +11,57 @@ app/
   main.py            create_app(settings, engine=None), lifespan: startup recovery, model load, shutdown
   config.py          Settings (env vars), derived values such as the deadline
   errors.py          AppError and one subclass per error code
+  logging.py         structured logging setup (JSON lines, request id)
   api/               HTTP only: middleware.py (request id, body size), routes.py, schemas.py
   services/          intake.py (Intake, ADR 0012), jobs.py (JobService + private workers, ADR 0011),
-                     media.py, rate_limit.py
+                     media.py (ffprobe and ffmpeg), rate_limit.py, clock.py (time as a dependency, for tests)
   storage/           db.py, repository.py (all SQL), files.py (all paths under DATA_DIR)
-  engines/           base.py (Engine contract), faster_whisper_engine.py, fake.py
-  domain/            pure: models, state machine, formats.py, languages.py
+  engines/           base.py (Engine contract), faster_whisper_engine.py, fake.py,
+                     routing.py (RoutingEngine: Hebrew model or general model, ADR 0013)
+  domain/            pure: models.py (job status, transcript), formats.py (TXT, SRT, VTT, JSON),
+                     languages.py, quality.py (segment flags, ADR 0014)
   static/            index.html, app.js, styles.css
-scripts/             transcribe_file.py (engine without the server), benchmark.py
+scripts/             transcribe_file.py (engine without the server), benchmark.py,
+                     wer_metrics.py, tradeoffs.py
 ```
 
 Imports point down only: `api -> services -> storage, engines -> domain`. `domain` imports nothing from the project.
+
+```mermaid
+flowchart TB
+    API["api: speaks HTTP<br/>(routes, request id, error shape)"]
+    SVC["services: the logic<br/>(Intake, JobService, ffmpeg, rate limit)"]
+    STO["storage: SQLite and files<br/>(all SQL, all paths under DATA_DIR)"]
+    ENG["engines: speech to text<br/>(real model, fake, language router)"]
+    DOM["domain: pure rules and data shapes<br/>(status, transcript, formats, flags)"]
+    API --> SVC
+    SVC --> STO
+    SVC --> ENG
+    STO --> DOM
+    ENG --> DOM
+```
+
+## Words used on this page
+
+| Word | Plain meaning |
+|------|---------------|
+| Seam | A place where one part can be swapped for another without touching the rest (the real model for a fake one in tests) |
+| Adapter | One concrete implementation that plugs into a seam |
+| Deep module | A module with a small interface that hides a lot of work behind it (`Intake`, `JobService`) |
+| Admission | The check that the queue still has room before an upload is accepted |
+| Conditional UPDATE | A database change that only happens if the row is still in the expected state ("set processing where status is queued"), so two racing actions cannot both win |
+| Multipart | The standard way a browser sends a file in an HTTP request |
+| Spool | The web framework writes a large incoming upload to a temp file before the code sees it |
+| TTL (time to live) | How long a finished job is kept before automatic deletion (`RESULT_TTL_HOURS`) |
+| Lifespan | The code that runs when the service starts and stops |
+
+More background terms: [the jargon table in Start here](guides/start-here.md#5-jargon-table).
 
 ## Seams
 
 | Seam | Interface | Adapters | Why it is real |
 |------|-----------|----------|----------------|
-| Engine | `load()`, `transcribe(path, language, on_segment, should_stop, *, hotwords) -> Transcript` | `FasterWhisperEngine`, `FakeEngine` | Tests run without a model; the model is swappable by env var |
+| Engine | `load()`, `transcribe(path, language, on_segment, should_stop, *, hotwords) -> Transcript` | `FasterWhisperEngine`, `FakeEngine`, `RoutingEngine` (wraps a general and a Hebrew engine, ADR 0013) | Tests run without a model; the model is swappable by env var |
 | Storage | `JobRepository` methods | SQLite only | One adapter: the seam is for locality of SQL, not substitution. Tests use a temp SQLite file, not a fake |
 | Media | `probe(path) -> MediaInfo`, `to_wav16k_mono(src, dst)` | ffmpeg subprocess | Tests use real ffmpeg on generated fixtures |
 
@@ -38,7 +74,40 @@ Routes and `main.lifespan` call only these two (plus `formats` for downloads).
 
 ## Request path
 
-Intake, inside the upload request (steps 3-7 live in `Intake.accept`), cheapest check first so a bad file never reaches the disk or ffprobe:
+The picture first: the upload request returns as soon as the job is queued. The slow work (conversion and transcription) happens afterwards in a worker. The client then polls.
+
+```mermaid
+sequenceDiagram
+    participant C as Client
+    participant A as API
+    participant I as Intake
+    participant J as JobService
+    participant D as SQLite
+    participant W as Worker
+    participant F as ffmpeg
+    participant E as Engine
+    C->>A: POST /transcriptions (file)
+    A->>I: accept(stream, filename, language, ip)
+    I->>I: limits, rate limit, save file, probe
+    I->>J: submit(media)
+    J->>D: insert job as queued
+    J-->>W: wake with the job id
+    A-->>C: 202 + Location
+    W->>D: transition queued to processing
+    W->>F: convert to 16 kHz mono WAV
+    F-->>W: normalized audio
+    W->>E: transcribe(audio, should_stop)
+    loop each segment
+        E-->>W: on_segment (progress)
+        W->>D: save progress and segments (at most once a second)
+    end
+    W->>D: transition processing to completed
+    C->>A: GET /transcriptions/id
+    A->>D: read job
+    A-->>C: status, partial segments or transcript
+```
+
+Detail, step by step. Intake, inside the upload request (steps 3-7 live in `Intake.accept`), cheapest check first so a bad file never reaches the disk or ffprobe:
 
 1. Request id (`X-Request-ID`, in every log line via contextvars).
 2. Body size limit, during receipt (ADR 0005). 413 `file_too_large`.
@@ -57,12 +126,22 @@ Background, per job, all inside `JobService`:
 
 ## Job lifecycle
 
+A job is always in exactly one status, and it only moves along the arrows below.
+
+```mermaid
+stateDiagram-v2
+    [*] --> queued: upload accepted
+    queued --> processing: a worker picks it up
+    queued --> cancelled: cancel (immediately)
+    processing --> completed: transcript stored
+    processing --> failed: engine error, timeout or interrupted
+    processing --> cancelled: cancel (at the next segment boundary)
+    completed --> [*]
+    failed --> [*]
+    cancelled --> [*]
 ```
-queued -----> processing -----> completed
-  |               |-----------> failed      (engine error, timeout, interrupted)
-  |               '-----------> cancelled   (at next segment boundary)
-  '---------------------------> cancelled   (immediately)
-```
+
+A job inserted by a content cache hit (ADR 0016) is born `completed` and never passes through `queued` or `processing`.
 
 Terminal statuses never change. Every transition is a conditional UPDATE (ADR 0003).
 

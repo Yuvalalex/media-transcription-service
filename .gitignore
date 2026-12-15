@@ -11,3 +11,4 @@ htmlcov/
 /data/
 benchmarks/results/
 .DS_Store
+demo-assets/
