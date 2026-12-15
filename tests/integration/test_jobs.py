@@ -234,7 +234,7 @@ def test_progress_writes_slow_down_for_long_transcripts(tmp_path: Path, clock: F
             self.writes += 1
 
     repo = CountingRepo(tmp_path / "jobs.db")
-    tracker = _ProgressTracker(repo, clock, "job", duration=1000.0)
+    tracker = _ProgressTracker(repo, clock, "job", duration=1000.0, notify=lambda: None)
 
     def feed(count: int) -> int:
         before = repo.writes
@@ -497,3 +497,77 @@ async def test_job_queued_while_model_fails_to_load_ends_model_unavailable(  # t
 
     assert failed.error_code == "model_unavailable"
     assert service.model_state == "failed"
+
+
+async def test_watch_unknown_job_raises_not_found(make_service) -> None:  # type: ignore[no-untyped-def]
+    service = await make_service()
+
+    with pytest.raises(NotFound):
+        await anext(service.watch("does-not-exist"))
+
+
+async def test_watch_hands_over_a_segment_before_the_throttled_database_write(  # type: ignore[no-untyped-def]
+    make_service, tone
+) -> None:
+    # The fake clock never advances, so after the first segment the tracker writes nothing more.
+    service = await make_service(FakeEngine(segment_count=4, delay=0.05))
+    job = await submit(service, tone)
+
+    seen_in_memory = 0
+    stored_at_that_moment = 0
+    async for snapshot in service.watch(job.id):
+        if snapshot.status is JobStatus.PROCESSING and len(snapshot.partial_segments) >= 3:
+            seen_in_memory = len(snapshot.partial_segments)
+            stored_at_that_moment = len((await service.get(job.id)).partial_segments)
+            break
+
+    assert seen_in_memory >= 3
+    assert stored_at_that_moment < seen_in_memory
+
+
+async def test_watch_ends_with_the_completed_job(make_service, tone) -> None:  # type: ignore[no-untyped-def]
+    service = await make_service(FakeEngine(segment_count=3, delay=0.02))
+    job = await submit(service, tone)
+
+    snapshots = [snapshot async for snapshot in service.watch(job.id)]
+
+    assert snapshots[-1].status is JobStatus.COMPLETED
+    assert snapshots[-1].transcript is not None
+    assert all(not snapshot.is_terminal for snapshot in snapshots[:-1])
+
+
+async def test_watch_ends_when_the_job_is_deleted_mid_stream(make_service, tone) -> None:  # type: ignore[no-untyped-def]
+    service = await make_service(FakeEngine(segment_count=100, delay=0.02))
+    job = await submit(service, tone)
+
+    async def delete_soon() -> None:
+        await wait_for(service, job.id, JobStatus.PROCESSING)
+        await service.delete(job.id)
+
+    deleter = asyncio.create_task(delete_soon())
+    async with asyncio.timeout(10):
+        async for _ in service.watch(job.id):
+            pass
+    await deleter
+
+
+async def test_watcher_is_removed_when_the_consumer_stops(make_service, tone) -> None:  # type: ignore[no-untyped-def]
+    service = await make_service(FakeEngine(segment_count=100, delay=0.02))
+    job = await submit(service, tone)
+
+    watcher = service.watch(job.id)
+    await anext(watcher)
+    await watcher.aclose()
+
+    assert service._watchers.get(job.id) is None
+    await service.cancel(job.id)
+
+
+async def test_content_key_changes_with_the_audio_pipeline(make_service, tone, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    service = await make_service()
+    new = NewJob(media_path=tone, filename="a.wav", size_bytes=1, duration_sec=1.0, sha256="abc")
+
+    before = service._content_key(new)
+    monkeypatch.setattr("app.services.jobs.AUDIO_PIPELINE", "other-pipeline")
+
+    assert service._content_key(new) != before

@@ -74,7 +74,7 @@ Routes and `main.lifespan` call only these two (plus `formats` for downloads).
 
 ## Request path
 
-The picture first: the upload request returns as soon as the job is queued. The slow work (conversion and transcription) happens afterwards in a worker. The client then polls.
+The picture first: the upload request returns as soon as the job is queued. The slow work (conversion and transcription) happens afterwards in a worker. The client then watches the job over server-sent events (ADR 0019); polling the GET is the fallback.
 
 ```mermaid
 sequenceDiagram
@@ -100,9 +100,12 @@ sequenceDiagram
     loop each segment
         E-->>W: on_segment (progress)
         W->>D: save progress and segments (at most once a second)
+        W-->>A: wake watchers (segment held in memory)
+        A-->>C: SSE event with the new segment
     end
     W->>D: transition processing to completed
-    C->>A: GET /transcriptions/id
+    A-->>C: SSE event with the transcript, stream ends
+    C->>A: GET /transcriptions/id (fallback, or later visits)
     A->>D: read job
     A-->>C: status, partial segments or transcript
 ```
@@ -153,6 +156,7 @@ All under `/api/v1` except `/health` and `/ready`. OpenAPI at `/docs`. Errors: `
 |--------|------|---------|--------|
 | POST | `/transcriptions` (multipart: `file`, optional `language`, optional `hotwords`, max 500 chars) | 202 + job + `Location` (job is already `completed` on a content cache hit, ADR 0016) | 400, 413, 415, 422, 429, 503 |
 | GET | `/transcriptions/{id}?segments_from=N` | 200 + job (+ transcript when done); `segments_from` (int >= 0, default 0) trims `partial_segments` to `[N:]` while processing | 400, 404 |
+| GET | `/transcriptions/{id}/events?segments_from=N` | 200 `text/event-stream`: one `data:` event per change, each the same JSON as the GET with only segments not sent yet; ends after a terminal status; `: keep-alive` every 15 s (ADR 0019) | 400, 404 |
 | GET | `/transcriptions/{id}/download?format=txt\|srt\|vtt\|json` | 200 + file, `filename*=UTF-8''...` | 400, 404, 409 |
 | POST | `/transcriptions/{id}/cancel` | 200 + job | 404, 409 |
 | DELETE | `/transcriptions/{id}` | 204 | 404 |

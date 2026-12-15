@@ -52,8 +52,8 @@ const STRINGS = {
     "file.remove": "Remove file",
     "language": "Language",
     "auto": "Auto-detect",
-    "hotwords": "Names and terms (optional)",
-    "hotwords.placeholder": "Names, places and jargon the model should expect",
+    "hotwords": "Context / special words (optional)",
+    "hotwords.placeholder": "Names, acronyms and terms, e.g. Verbatim, GIS, ArcGIS",
     "submit": "Transcribe",
     "upload.progress": "Upload progress",
     "limits": "Up to {mb} MB and {min} min. Formats: {formats}.",
@@ -155,8 +155,8 @@ const STRINGS = {
     "file.remove": "הסרת הקובץ",
     "language": "שפה",
     "auto": "זיהוי אוטומטי",
-    "hotwords": "שמות ומונחים (רשות)",
-    "hotwords.placeholder": "שמות, מקומות וז'רגון שהמודל צריך לצפות להם",
+    "hotwords": "הקשר / מילים מיוחדות (רשות)",
+    "hotwords.placeholder": "שמות, ראשי תיבות ומונחים, למשל: ורבטים, GIS, ArcGIS",
     "submit": "תמלול",
     "upload.progress": "התקדמות ההעלאה",
     "limits": "עד {mb} MB ו-{min} דקות. פורמטים: {formats}.",
@@ -269,6 +269,8 @@ const ltr = (text) => `⁦${text}⁩`;
 let config = null;
 let job = null;
 let pollTimer = null;
+let stream = null; // EventSource of the job on screen while it is queued or processing (ADR 0019)
+let streamFailedFor = null; // id of a job whose stream broke: it is polled instead
 let mediaUrl = null;
 let player = null;
 // One entry per rendered segment, sorted by start: {item, start, end, words: [{node, start, end}]}.
@@ -654,6 +656,7 @@ function setPlayback(available) {
 
 function resetJob() {
   clearTimeout(pollTimer);
+  closeStream();
   releaseMedia();
   setRows([], []);
   $("meta").replaceChildren();
@@ -703,9 +706,32 @@ function render(next) {
   renderHistory();
   if (job.status === "completed") renderResult();
   if (job.status === "failed" && job.error) showEnvelope({ error: job.error }, t("err.jobFailed"));
-  if (!terminal) {
+  if (terminal) closeStream();
+  else if (!stream && !openStream(job.id)) {
     pollTimer = setTimeout(poll, job.status === "queued" ? POLL_QUEUED_MS : POLL_PROCESSING_MS);
   }
+}
+
+function closeStream() {
+  if (stream) stream.close();
+  stream = null;
+}
+
+// Server-sent events push each job change; the segments already rendered are skipped server-side.
+// Returns false when polling must take over (no EventSource, or this job's stream already broke).
+function openStream(id) {
+  if (typeof EventSource === "undefined" || streamFailedFor === id) return false;
+  stream = new EventSource(`${API}/transcriptions/${id}/events?segments_from=${rows.length}`);
+  stream.onmessage = (event) => {
+    if (job && job.id === id) render(JSON.parse(event.data));
+  };
+  stream.onerror = () => {
+    closeStream();
+    if (!job || job.id !== id || TERMINAL.has(job.status)) return;
+    streamFailedFor = id;
+    poll();
+  };
+  return true;
 }
 
 function statusText() {
@@ -733,12 +759,14 @@ async function poll() {
 
 async function cancelJob() {
   clearTimeout(pollTimer);
+  closeStream(); // render() below reopens it if the job is still stopping
   const fresh = await api(`/transcriptions/${job.id}/cancel`, { method: "POST" });
   render(fresh || job);
 }
 
 async function deleteJob() {
   clearTimeout(pollTimer);
+  closeStream();
   const id = job.id;
   const gone = await api(`/transcriptions/${id}`, { method: "DELETE" });
   if (!gone) return;
