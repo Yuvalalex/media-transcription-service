@@ -73,18 +73,33 @@
                 </button>
               </div>
             </div>
+            <div id="record-row" class="record-row">
+              <button id="record" type="button">
+                <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>
+                <span id="record-label"></span>
+              </button>
+              <span id="record-time" class="muted small" role="timer" hidden>00:00</span>
+            </div>
             <p id="limits" class="muted small"></p>
 
-            <div class="field">
-              <label for="language" data-i18n="language">Language</label>
-              <select id="language"><option value="" data-i18n="auto">Auto-detect</option></select>
-            </div>
-            <div class="field">
-              <label for="hotwords" data-i18n="hotwords">Context / special words (optional)</label>
-              <input id="hotwords" type="text" maxlength="500" autocomplete="off"
-                     data-i18n-placeholder="hotwords.placeholder"
-                     placeholder="Names, acronyms and terms, e.g. Verbatim, GIS, ArcGIS">
-            </div>
+            <details id="advanced" class="advanced">
+              <summary data-i18n="advanced">Advanced</summary>
+              <p class="muted small" data-i18n="advanced.hint">Optional. Leave empty and the service detects the language and figures out the rest.</p>
+              <div class="field">
+                <label for="language" data-i18n="language">Language</label>
+                <select id="language"><option value="" data-i18n="auto">Auto-detect</option></select>
+              </div>
+              <div class="field">
+                <label for="hotwords" data-i18n="hotwords">Context / special words (optional)</label>
+                <input id="hotwords" type="text" maxlength="500" autocomplete="off"
+                       data-i18n-placeholder="hotwords.placeholder"
+                       placeholder="Names, acronyms and terms, e.g. Verbatim, GIS, ArcGIS">
+                <div class="terms-bar">
+                  <button id="terms-save" type="button" class="ghost" data-i18n="terms.save">Save terms</button>
+                  <ul id="terms" class="terms" data-i18n-aria="terms.list" aria-label="Saved terms"></ul>
+                </div>
+              </div>
+            </details>
 
             <button id="submit" type="submit" class="primary block" data-i18n="submit">Transcribe</button>
             <div id="upload-status" class="progress" hidden>
@@ -141,6 +156,15 @@
               <div class="toggles">
                 <label class="check"><input id="follow" type="checkbox" checked> <span data-i18n="follow">Follow playback</span></label>
                 <label class="check"><input id="unsure" type="checkbox" checked> <span data-i18n="unsure">Highlight unsure words</span></label>
+                <label class="check speed"><span data-i18n="speed">Speed</span>
+                  <select id="speed">
+                    <option value="0.75">0.75x</option>
+                    <option value="1" selected>1x</option>
+                    <option value="1.25">1.25x</option>
+                    <option value="1.5">1.5x</option>
+                    <option value="2">2x</option>
+                  </select>
+                </label>
               </div>
               <div id="timeline" class="timeline" role="img" aria-label="" dir="ltr" hidden>
                 <span id="playhead" class="playhead"></span>
