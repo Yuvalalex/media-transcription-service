@@ -52,6 +52,12 @@ h2 { font-size: 1.05rem; font-weight: 650; }
 .brand { display: flex; align-items: center; gap: .5rem; font-size: 1.25rem; font-weight: 700; }
 .mark { inline-size: 1.5rem; block-size: 1.5rem; color: var(--accent); }
 .topbar-end { display: flex; align-items: center; gap: .75rem; }
+/* Phones: the theme button keeps its icon and aria-label; its text label would push the bar past the screen. */
+@media (max-width: 600px) {
+  .topbar-inner { padding-inline: 1rem; gap: .5rem; }
+  .topbar-end { gap: .25rem; }
+  #theme-label { display: none; }
+}
 
 .chip {
   display: inline-flex;
