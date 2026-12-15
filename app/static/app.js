@@ -989,7 +989,7 @@ function renderMeta() {
 
 // One quiet line: how fast this run was. Not for cache hits (nothing ran) or old transcripts.
 function renderSpeed() {
-  const line = $("speed");
+  const line = $("run-speed");
   const metrics = job.transcript.metrics;
   if (job.cached_from || !job.processing_sec) {
     line.hidden = true;
