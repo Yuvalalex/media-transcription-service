@@ -58,5 +58,11 @@ def test_delete_job_files_is_idempotent(store: FileStore) -> None:
     assert list(store.work_dir.iterdir()) == []
 
 
+def test_ensure_dirs_creates_the_spool_directory_for_TMPDIR(tmp_path: Path) -> None:
+    FileStore(tmp_path / "data").ensure_dirs()
+
+    assert (tmp_path / "data" / "tmp").is_dir()
+
+
 def test_free_disk_is_positive(store: FileStore) -> None:
     assert store.free_bytes() > 0
