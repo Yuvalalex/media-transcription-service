@@ -2,6 +2,13 @@
 
 Raw results: [docs/benchmarks/fleurs.json](benchmarks/fleurs.json) (meta, one run per language and model, every clip with reference, hypothesis, normalized text, WER and timing).
 
+## How to read these numbers
+
+> - **WER (word error rate):** the share of words that are wrong compared with a human-written text. It counts words that were replaced, missed or added. Example: the reference has 100 words and the model gets 5 of them wrong, so WER is 5%. Lower is better. It can pass 100% when the model adds many extra words.
+> - **CER (character error rate):** the same idea counted in letters instead of words. It is gentler on small slips, such as one wrong letter inside a long word.
+> - **RTF (real-time factor):** processing time divided by audio length. A 10-minute file that takes 5 minutes is RTF 0.5. Below 1 is faster than real time, above 1 is slower. Lower is faster.
+> - **95% CI (confidence interval):** a range around WER. With only 40 clips, the measured WER is an estimate. The range shows how far it could plausibly move with a different sample of clips: the real value is likely inside it. A narrow range is a steadier number, and two ranges that barely overlap suggest a real difference. Here it is a bootstrap over clips (see Method).
+
 ## What was measured and why
 
 The service routes Hebrew to `ivrit-ai/whisper-large-v3-turbo-ct2` and everything else to the general `large-v3-turbo` ([ADR 0013](adr/0013-language-routing.md)). That choice needs a number. The benchmark asks two questions:
