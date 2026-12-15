@@ -339,10 +339,6 @@ class JobService:
             str(self.settings.beam_size),
             str(self.settings.batch_size),
             AUDIO_PIPELINE,
-            # ADR 0020: these change which window a model sees or whether the strong one runs.
-            str(self.settings.escalate_below),
-            str(self.settings.window_sec),
-            str(self.settings.first_window_sec),
         ]
         return hashlib.sha256("\x1f".join(parts).encode()).hexdigest()
 
@@ -465,7 +461,6 @@ class JobService:
                 device=self.settings.device,
                 segments=len(transcript.segments),
                 first_segment_sec=tracker.first_segment_sec,
-                escalated=(transcript.metrics or TranscriptMetrics()).escalated,
             )
         finally:
             self._stop_events.pop(job_id, None)
@@ -497,13 +492,12 @@ class JobService:
 
 
 def _with_metrics(transcript: Transcript, first_segment_sec: float | None) -> Transcript:
-    """Add the first-words time; engines without metrics (one model, one call) get counts here."""
-    metrics = transcript.metrics or TranscriptMetrics(
-        models=dict(Counter(s.model for s in transcript.segments if s.model))
+    """Attach the first-words time and the segments each model produced."""
+    metrics = TranscriptMetrics(
+        models=dict(Counter(s.model for s in transcript.segments if s.model)),
+        first_segment_sec=first_segment_sec,
     )
-    return transcript.model_copy(
-        update={"metrics": metrics.model_copy(update={"first_segment_sec": first_segment_sec})}
-    )
+    return transcript.model_copy(update={"metrics": metrics})
 
 
 class _ProgressTracker:

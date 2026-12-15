@@ -17,8 +17,7 @@ app/
                      media.py (ffprobe and ffmpeg), rate_limit.py, clock.py (time as a dependency, for tests)
   storage/           db.py, repository.py (all SQL), files.py (all paths under DATA_DIR)
   engines/           base.py (Engine contract), faster_whisper_engine.py, fake.py,
-                     routing.py (RoutingEngine: Hebrew model or general model, ADR 0013),
-                     pool.py (WindowPoolEngine + Breaker, ADR 0020), windows.py (window planning)
+                     routing.py (RoutingEngine: Hebrew model or general model, ADR 0013)
   domain/            pure: models.py (job status, transcript), formats.py (TXT, SRT, VTT, JSON),
                      languages.py, quality.py (segment flags, ADR 0014)
   static/            index.html, app.js, styles.css
@@ -62,8 +61,7 @@ More background terms: [the jargon table in Start here](guides/start-here.md#5-j
 
 | Seam | Interface | Adapters | Why it is real |
 |------|-----------|----------|----------------|
-| Engine | `load()`, `transcribe(path, language, on_segment, should_stop, *, hotwords) -> Transcript` | `FasterWhisperEngine`, `FakeEngine`, `RoutingEngine` (wraps a general and a Hebrew engine, ADR 0013), `WindowPoolEngine` (wraps a fast and an optional strong `WindowModel`, ADR 0020) | Tests run without a model; the model is swappable by env var |
-| WindowModel | `read_audio`, `find_speech`, `transcribe_window(samples, offset, language, hotwords)` | `FasterWhisperEngine`, `FakeEngine` | The pool drives any model one window at a time; tests make windows slow, unsure or failing |
+| Engine | `load()`, `transcribe(path, language, on_segment, should_stop, *, hotwords) -> Transcript` | `FasterWhisperEngine`, `FakeEngine`, `RoutingEngine` (wraps a general and a Hebrew engine, ADR 0013) | Tests run without a model; the model is swappable by env var |
 | Storage | `JobRepository` methods | SQLite only | One adapter: the seam is for locality of SQL, not substitution. Tests use a temp SQLite file, not a fake |
 | Media | `probe(path) -> MediaInfo`, `to_wav16k_mono(src, dst)` | ffmpeg subprocess | Tests use real ffmpeg on generated fixtures |
 
@@ -126,8 +124,8 @@ Background, per job, all inside `JobService`:
 
 8. Worker takes an id, `transition(queued -> processing)`; if that fails (cancelled meanwhile) it skips.
 9. ffmpeg -> **normalized audio**.
-10. Engine in a thread; `on_segment` updates progress, `should_stop` checks cancellation and the **deadline** (ADR 0007). Inside the engine (ADR 0020): `RoutingEngine` picks the route, `WindowPoolEngine` reads the WAV once, finds speech, cuts **windows**, decodes up to `WINDOW_WORKERS` at once (window 0 first), escalates unsure windows to the strong model unless the **breaker** is open, and emits segments in window order with contiguous ids.
-11. Store `result_json` (with `metrics`: windows, escalated, breaker state, segments per model, first-segment time), `transition(processing -> completed)`, log `job.completed` with duration, RTF, first-segment time, escalated windows, model, device; delete media file and WAV.
+10. Engine in a thread; `on_segment` updates progress, `should_stop` checks cancellation and the **deadline** (ADR 0007).
+11. Store `result_json` (with `metrics`: segments per model, first-segment time), `transition(processing -> completed)`, log `job.completed` with duration, RTF, first-segment time, model, device; delete media file and WAV.
 
 ## Job lifecycle
 

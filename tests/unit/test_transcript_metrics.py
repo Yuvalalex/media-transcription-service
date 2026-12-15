@@ -1,7 +1,6 @@
 from __future__ import annotations
 
-from app.domain.models import Segment, Transcript, TranscriptMetrics, Word
-from app.domain.quality import mean_word_probability
+from app.domain.models import Transcript, TranscriptMetrics
 
 
 def test_a_transcript_stored_before_metrics_still_loads() -> None:
@@ -17,18 +16,6 @@ def test_a_transcript_stored_before_metrics_still_loads() -> None:
 
 
 def test_metrics_round_trip() -> None:
-    metrics = TranscriptMetrics(windows=3, escalated=1, breaker_open=False, models={"a": 4})
+    metrics = TranscriptMetrics(models={"a": 4}, first_segment_sec=1.5)
 
     assert TranscriptMetrics.model_validate_json(metrics.model_dump_json()) == metrics
-    assert metrics.first_segment_sec is None
-
-
-def test_mean_word_probability_averages_all_words_and_ignores_empty_input() -> None:
-    words = [
-        Word(word="a", start=0, end=1, probability=0.2),
-        Word(word="b", start=1, end=2, probability=0.6),
-    ]
-    segment = Segment(id=0, start=0, end=2, text="a b", words=words)
-
-    assert abs(mean_word_probability([segment]) - 0.4) < 1e-9
-    assert mean_word_probability([]) == 1.0

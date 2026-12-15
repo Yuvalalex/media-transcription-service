@@ -115,15 +115,7 @@ Environment variables (or `.env`); `app/config.py` is the source of truth, `.env
 | `HEBREW_MODEL_NAME` | `ivrit-ai/whisper-large-v3-turbo-ct2` | A second model tuned for Hebrew; Hebrew audio goes here. Empty = one model for all languages (less memory, weaker Hebrew) |
 | `DEVICE` | `cpu` | Where the model runs: `cpu`, `cuda` (NVIDIA GPU) or `auto` |
 | `COMPUTE_TYPE` | `int8` | How compactly the model's numbers are stored (CTranslate2 quantization). `int8` is small and fast on CPU; use `float16` on a GPU |
-| `CPU_THREADS` | `0` | CPU threads per window. 0 = cores divided by `WINDOW_WORKERS` |
-| `WINDOW_WORKERS` | `3` | How many windows of one file are transcribed at once (1-8) ([ADR 0020](docs/adr/0020-window-pool.md)). More uses idle cores but gives each window fewer threads |
-| `FIRST_WINDOW_SEC` | `8.0` | Length cap of the first window: short, so the first words appear sooner |
-| `WINDOW_SEC` | `28.0` | Length cap of every other window (at most 30, Whisper's own limit). Windows are cut at silences |
-| `ESCALATE_BELOW` | `0.6` | A window whose average word confidence is below this (or that has a flagged segment) is redone by the strong model, if one is set |
-| `WINDOW_BUDGET_SEC` | `8.0` | A strong-model call that fails or takes longer than this opens the breaker, so later unsure windows keep the fast result instead of waiting |
-| `BREAKER_COOLDOWN_SEC` | `300.0` | How long the breaker stays open before the strong model is tried again |
-| `STRONG_MODEL_NAME` | empty | Stronger model for unsure windows of every language except Hebrew (for example `large-v3`). Empty = no escalation. Costs about 1.5 GB more memory |
-| `HEBREW_STRONG_MODEL_NAME` | empty | Same, for Hebrew windows |
+| `CPU_THREADS` | `0` | How many CPU cores one transcription may use. 0 = the library's default |
 | `DEFAULT_LANGUAGE` | empty | Language assumed when an upload names none. Empty = the model detects it |
 | `BEAM_SIZE` | `5` | How many candidate sentences the model keeps while decoding (1-10). Higher is slightly more accurate and slower |
 | `BATCH_SIZE` | `0` | 0 = one chunk of audio at a time with all safety checks. Above 0 = several chunks at once: faster, but some anti-hallucination checks are skipped ([ADR 0014](docs/adr/0014-decoding-profile.md)) |
@@ -286,9 +278,17 @@ xychart-beta
 
 The ivrit-ai model cuts Hebrew WER by about 12 points (about 37% relative) at the same speed, which is why Hebrew is routed to it. English is in the low single digits. 40 clips of read speech is a ranking, not a prediction for real uploads; method and limitations are in [docs/benchmarks.md](docs/benchmarks.md).
 
-### Speed (window pool)
+### Speed on a laptop
 
-One file is cut into windows at the silences and several are transcribed at once, the first one first ([ADR 0020](docs/adr/0020-window-pool.md)). The UI shows each finished job's total time, how many times faster than real time it ran, the time to the first words and the models used. The before/after numbers for the long Hebrew voice note come from `scripts/measure_job.py` on the Mac and are added here after that run.
+A 12:14 Hebrew WhatsApp voice note, ivrit-ai turbo, M1 MacBook Air (8 cores), single runs:
+
+| Where | Time | Real time |
+|-------|------|-----------|
+| Docker (8 CPU, 7.75 GiB) | 241 s | about 3x |
+| Native, through the server | 211 s | about 3.5x |
+| Engine only, no server | 163 s | about 4.5x |
+
+Parallel windows and batching were measured and rejected: CTranslate2 already uses every core for one call ([ADR 0020](docs/adr/0020-window-pool.md)). `uv run python -m scripts.measure_job FILE --url http://localhost:8000` reproduces the server numbers, and the UI shows the same speed line for each finished job.
 
 ### Speed smoke check (jfk.flac)
 

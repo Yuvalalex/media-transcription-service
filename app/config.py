@@ -40,16 +40,6 @@ class Settings(BaseSettings):
     # ADR 0014: 0 = sequential "quality" decoding; >0 = BatchedInferencePipeline.
     batch_size: int = Field(default=0, ge=0, le=64)
 
-    # ADR 0020: window pool. An empty strong model name turns escalation off.
-    window_workers: int = Field(default=3, ge=1, le=8)
-    first_window_sec: float = Field(default=8.0, gt=0, le=30)
-    window_sec: float = Field(default=28.0, gt=0, le=30)
-    escalate_below: float = Field(default=0.6, ge=0, le=1)
-    window_budget_sec: float = Field(default=8.0, gt=0)
-    breaker_cooldown_sec: float = Field(default=300.0, ge=0)
-    strong_model_name: str = ""
-    hebrew_strong_model_name: str = ""
-
     # Limits
     max_upload_mb: int = Field(default=500, ge=1)
     max_duration_sec: int = Field(default=7200, ge=1)
