@@ -1,20 +1,52 @@
 # Media Transcription Service
 
+[![CI](https://github.com/Yuvalalex/media-transcription-service/actions/workflows/ci.yml/badge.svg)](https://github.com/Yuvalalex/media-transcription-service/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
 Upload an audio or video file, get a timestamped transcript (TXT, SRT, VTT, JSON). FastAPI plus [faster-whisper](https://github.com/SYSTRAN/faster-whisper) running open-source Whisper models from Hugging Face on CPU (GPU optional), in one container.
 
 **Try it live:** https://huggingface.co/spaces/Yuvalalex/media-transcription (demo: base model, CPU, 50 MB / 10 min limits)
 
+<!-- screenshot: added when the UI PR merges -->
+
+## Contents
+
+- [Prerequisites](#prerequisites)
+- [Quick start](#quick-start)
+- [Using the API](#using-the-api)
+- [Configuration](#configuration)
+- [Architecture](#architecture)
+- [Design decisions (Q&A)](#design-decisions-qa)
+- [Key decisions](#key-decisions)
+- [Models and licences](#models-and-licences)
+- [Development](#development)
+- [Testing strategy](#testing-strategy)
+- [Quality and security tooling in CI](#quality-and-security-tooling-in-ci)
+- [Performance](#performance)
+- [Trade-offs and assumptions](#trade-offs-and-assumptions)
+- [What I would do next for production](#what-i-would-do-next-for-production)
+- [Attribution](#attribution)
+
+## Prerequisites
+
+- Docker with Compose v2 (the `docker compose` command). Nothing else is needed to run the service.
+- About 3 GB of free RAM with the default setup: two int8 `large-v3-turbo` models (general and Hebrew) are loaded at once, about 3 GB resident ([ADR 0013](docs/adr/0013-language-routing.md)). With `HEBREW_MODEL_NAME=` empty it is about 1.5 GB.
+- About 2 GB of free disk for the model download (about 1.6 GB for the general model, more with the Hebrew one), plus room for uploads while they run (a 500 MB upload at most, and its WAV).
+- Apple Silicon and other arm64 hosts: the image is built from `python:3.12-slim` and Debian `ffmpeg`, so `docker compose up --build` builds for the host architecture. This has not been verified here on arm64 with the production image; the benchmark numbers below were measured on an Apple M-series CPU with `uv`, not in Docker.
+- For local development only: [uv](https://docs.astral.sh/uv/) and `ffmpeg` (with `ffprobe`) on your `PATH`.
+
 ## Quick start
 
 ```bash
-git clone <this repo> && cd media-transcription-service
+git clone https://github.com/Yuvalalex/media-transcription-service.git
+cd media-transcription-service
 cp .env.example .env        # optional: every value in it is the default
 docker compose up --build
 ```
 
 Open http://localhost:8000 for the upload page (the OpenAPI docs are at `/docs`).
 
-The first start downloads about 1.6 GB of model weights into the `hf-cache` volume. `/health` answers at once; `/ready` returns 503 `model_loading` until the models are loaded, and the compose healthcheck allows 10 minutes for it. Watch it with `make logs`.
+The first start downloads the models (about 1.6 GB for the general one) into the `hf-cache` volume, which can take up to about 10 minutes. `/health` answers at once; `/ready` returns 503 `model_loading` until the models are loaded, and the container becomes healthy once the model is loaded (`/ready`). Uploads sent while it loads are accepted and wait in the queue. Watch it with `make logs`.
 
 For a fast first run, use a small model and skip the Hebrew one:
 
@@ -109,7 +141,27 @@ flowchart LR
 
 Layers import only downwards: `api -> services -> storage, engines -> domain`. `domain` is pure; `engines` is the swappable model seam; `services` has two deep modules, `Intake` (upload to queued job) and `JobService` (queued job to terminal status). One process, one container, `--workers 1`. Details, request path, job lifecycle and the API table: [docs/architecture.md](docs/architecture.md). How audio becomes text: [docs/guides/how-transcription-works.md](docs/guides/how-transcription-works.md). Running it: [docs/guides/operations.md](docs/guides/operations.md).
 
+## Design decisions (Q&A)
+
+**Why one process and not Celery/Redis?** The model, the queue wake-up and the rate limiter live in one process, so a second uvicorn worker would load the model twice and split the queue; `--workers 1` is deliberate. Reviewers get one `docker compose up` with no broker. Scaling out means a shared queue and separate workers, which the `services` layer keeps a contained change ([ADR 0001](docs/adr/0001-single-process.md)).
+
+**Why SQLite?** Jobs must survive a restart and admission must hold after one, so SQLite (WAL mode) is the source of truth for what is waiting, and the `asyncio.Queue` only wakes workers. Every status change is a conditional `UPDATE ... WHERE status=?`, so a cancel racing a worker pickup is decided by the database. Moving to Postgres touches only `storage/` ([ADR 0003](docs/adr/0003-sqlite-is-the-queue-truth.md)).
+
+**Why faster-whisper and large-v3-turbo?** The assignment asks for an open-source Hugging Face model, and the reviewer's machine probably has no GPU, so the default is faster-whisper (CTranslate2) with `large-v3-turbo` in int8 on CPU. A `transformers` engine was not built because it pulls PyTorch, several GB. The engine sits behind one contract, so swapping the model touches only `app/engines/` ([ADR 0002](docs/adr/0002-engine-and-model.md)).
+
+**How is Hebrew handled?** A `RoutingEngine` sends Hebrew to `ivrit-ai/whisper-large-v3-turbo-ct2` and every other language to the general model. The general model detects the language on the first 30 s of speech, because the ivrit-ai model is not trusted to detect other languages; the transcript records which model ran. The cost is about 3 GB resident instead of 1.5 GB, and `HEBREW_MODEL_NAME=""` turns routing off ([ADR 0013](docs/adr/0013-language-routing.md)).
+
+**What happens on cancel or timeout?** A Python thread cannot be killed, so each job has a stop event that the engine checks after every segment. Cancellation or the deadline (`duration x 3 + 300 s`) therefore takes effect at the next segment boundary, typically seconds. Cancel keeps the record as `cancelled`; DELETE removes the record and files ([ADR 0007](docs/adr/0007-cooperative-stop.md), [ADR 0006](docs/adr/0006-cancel-and-delete.md)).
+
+**What happens if the service restarts mid-job?** On startup, jobs that were `processing` fail with `interrupted`, and `queued` jobs are re-enqueued in creation order. Because SQLite holds the state, nothing waiting is lost; the interrupted job has to be uploaded again ([ADR 0003](docs/adr/0003-sqlite-is-the-queue-truth.md)).
+
+**Why plain HTML, no React?** The UI is three static files served by FastAPI, with no framework and no build step, so the reviewer needs no front-end toolchain. Limits come from `GET /api/v1/config`, text is rendered with `textContent` only, and a CSP allows same-origin scripts only ([ADR 0008](docs/adr/0008-plain-html-ui.md)).
+
+**Why no auth?** Job ids are UUID4 (122 random bits), so knowing the id is the permission, and the service is assumed to sit behind a trusted network or proxy. Rate limiting keys on the connection's peer IP because no trusted proxy header can be assumed. Both are listed as trade-offs with the production alternative ([ADR 0010](docs/adr/0010-no-auth.md)).
+
 ## Key decisions
+
+All ADRs, with their status, are indexed in [docs/adr/README.md](docs/adr/README.md).
 
 - [0001](docs/adr/0001-single-process.md) One process, one container, `--workers 1`.
 - [0002](docs/adr/0002-engine-and-model.md) faster-whisper, large-v3-turbo, int8 on CPU; ivrit-ai via env.
@@ -205,9 +257,15 @@ Assumptions: the service sits behind a trusted network or proxy (no auth, [ADR 0
 
 ## What I would do next for production
 
-- Authentication and per-user quotas (API keys or OIDC at the proxy).
-- Object storage for uploads and results instead of the local volume.
-- An external queue (Redis, SQS) and stateless workers, so the API scales apart from transcription.
+- Authentication and per-user quotas (API keys or OIDC at the proxy), with the content cache ([ADR 0016](docs/adr/0016-content-cache.md)) scoped per tenant so one user never receives another's transcript. Also fixes the peer-IP rate-limit trade-off.
+- Object storage for uploads and results instead of the local volume, streaming uploads straight to it (the `app/api/routes.py` and Space rows above).
+- An external queue (Redis, SQS) and stateless workers, so the API scales apart from transcription (the `Dockerfile` and `app/services/rate_limit.py` rows above; [ADR 0001](docs/adr/0001-single-process.md)).
 - GPU autoscaling for workers, with `Dockerfile.gpu` as the base.
 - Observability: Prometheus metrics (queue depth, RTF, failures), OpenTelemetry traces, alerts on `/ready`.
 - Speaker diarization (for example pyannote) as an optional post-step.
+- Streaming (real-time) transcription instead of upload-then-poll.
+- Billing and metering per tenant, built on the same API keys.
+
+## Attribution
+
+`tests/data/jfk.flac` is an excerpt of John F. Kennedy's 1961 inaugural address, a US government work in the public domain. It is the sample commonly used by the Whisper project. The service code is MIT ([LICENSE](LICENSE)); model licences are in the table above.
