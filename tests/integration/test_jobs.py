@@ -12,13 +12,13 @@ import pytest
 from structlog.testing import capture_logs
 
 from app.config import Settings
-from app.domain.models import Job, JobStatus
+from app.domain.models import Job, JobStatus, Segment
 from app.engines.fake import FakeEngine
 from app.engines.routing import RoutingEngine
 from app.errors import Conflict, ModelUnavailable, NotFound, QueueFull
 from app.logging import configure_logging
 from app.services.clock import Clock
-from app.services.jobs import JobService, NewJob
+from app.services.jobs import JobService, NewJob, _ProgressTracker
 from app.services.media import Media
 from app.storage.files import FileStore
 from app.storage.repository import JobRepository
@@ -224,6 +224,28 @@ async def test_progress_and_partial_segments_rise(make_service, tone, clock) -> 
 
     assert max(seen) > 0
     assert seen == sorted(seen) or (await service.get(job.id)).status is JobStatus.COMPLETED
+
+
+def test_progress_writes_slow_down_for_long_transcripts(tmp_path: Path, clock: FakeClock) -> None:
+    class CountingRepo(JobRepository):
+        writes = 0
+
+        def update_progress(self, job_id, progress, partial) -> None:  # type: ignore[no-untyped-def]
+            self.writes += 1
+
+    repo = CountingRepo(tmp_path / "jobs.db")
+    tracker = _ProgressTracker(repo, clock, "job", duration=1000.0)
+
+    def feed(count: int) -> int:
+        before = repo.writes
+        for _ in range(count):
+            clock.advance(1.0)
+            tracker.on_segment(Segment(id=len(tracker.segments), start=0.0, end=1.0, text="x"))
+        return repo.writes - before
+
+    assert feed(250) == 250  # short transcripts keep the 1 s cadence
+    feed(250)
+    assert feed(100) <= 55  # at ~500 segments the interval is about 2 s, not 1 s
 
 
 async def test_capacity_counts_queued_jobs(make_service, tone, held_engine) -> None:  # type: ignore[no-untyped-def]

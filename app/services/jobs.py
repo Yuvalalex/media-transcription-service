@@ -34,6 +34,7 @@ from app.storage.repository import JobRepository
 log = get_logger("app.jobs")
 
 PROGRESS_INTERVAL_SEC = 1.0
+PROGRESS_SEGMENTS_PER_SEC = 250  # beyond this many segments the write interval grows linearly
 CLEANUP_INTERVAL_SEC = 3600.0
 DEADLINE_FACTOR = 3.0
 DEADLINE_FLOOR_SEC = 300.0
@@ -438,7 +439,11 @@ class _ProgressTracker:
     def on_segment(self, segment: Segment) -> None:
         self.segments.append(segment)
         now = self.clock.monotonic()
-        if now - self._last_write >= PROGRESS_INTERVAL_SEC:
+        # TRADE-OFF: the whole partial transcript is rewritten on each write, so the interval
+        # grows with the segment count; production would append only new segments (upgrade
+        # when transcripts exceed a few thousand segments).
+        interval = PROGRESS_INTERVAL_SEC * max(1.0, len(self.segments) / PROGRESS_SEGMENTS_PER_SEC)
+        if now - self._last_write >= interval:
             self._last_write = now
             progress = segment.end / self.duration if self.duration else 0.0
             self.repo.update_progress(self.job_id, progress, self.segments)
