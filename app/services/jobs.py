@@ -97,10 +97,12 @@ class JobService:
         interrupted = await asyncio.to_thread(self.repo.fail_interrupted, finished_at=self.now())
         for job_id in interrupted:
             await asyncio.to_thread(self.files.work_path(job_id).unlink, missing_ok=True)
+        orphans = await asyncio.to_thread(self.files.delete_orphan_spool_files)
         queued = await asyncio.to_thread(self.repo.list_queued)
         for job_id in queued:
             self._queue.put_nowait(job_id)
-        log.info("jobs.recovered", interrupted=len(interrupted), requeued=len(queued))
+        log.info("jobs.recovered", interrupted=len(interrupted), requeued=len(queued),
+                 orphan_uploads=orphans)  # fmt: skip
 
         self._accepting = True
         self._tasks.append(asyncio.create_task(self._load_model(), name="model-load"))

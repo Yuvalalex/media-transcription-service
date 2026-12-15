@@ -15,6 +15,8 @@ from typing import BinaryIO
 
 from app.errors import FileTooLarge
 
+INCOMING_PREFIX = "incoming-"
+
 
 @dataclass(frozen=True, slots=True)
 class StoredMedia:
@@ -71,6 +73,13 @@ class FileStore:
     def delete_job_files(self, job_id: str, stored_name: str) -> None:
         (self.uploads_dir / PurePath(stored_name).name).unlink(missing_ok=True)
         self.work_path(job_id).unlink(missing_ok=True)
+
+    def delete_orphan_spool_files(self) -> int:
+        """Remove `incoming-*` files an upload left behind when the process was killed."""
+        orphans = list(self.uploads_dir.glob(f"{INCOMING_PREFIX}*"))
+        for path in orphans:
+            path.unlink(missing_ok=True)
+        return len(orphans)
 
     def free_bytes(self) -> int:
         return shutil.disk_usage(self.data_dir).free

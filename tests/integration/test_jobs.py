@@ -388,3 +388,17 @@ async def test_degraded_transcript_is_not_served_from_cache_after_restart(  # ty
     again = await submit(healthy, tone, sha256="same")
 
     assert again.status is JobStatus.QUEUED
+
+
+async def test_start_deletes_orphan_upload_spool_files(make_service) -> None:  # type: ignore[no-untyped-def]
+    service = await make_service(start=False)
+    service.files.ensure_dirs()
+    orphan = service.files.uploads_dir / "incoming-x.mp3"
+    orphan.write_bytes(b"partial")
+    media = service.files.media_path("real-job", ".mp3")
+    media.write_bytes(b"queued media")
+
+    await service.start()
+
+    assert not orphan.exists()
+    assert media.read_bytes() == b"queued media"
