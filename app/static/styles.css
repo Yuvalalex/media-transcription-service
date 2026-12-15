@@ -235,6 +235,30 @@ main { padding: 1.5rem 1.25rem 4rem; }
 .drop-sub { color: var(--muted); font-size: .875rem; }
 #limits { margin-block-start: .5rem; }
 
+.record-row { display: flex; align-items: center; gap: .75rem; margin-block-start: .75rem; }
+.record-row[hidden] { display: none; }
+.record-row button { display: inline-flex; align-items: center; gap: .4rem; }
+#record-time { font-variant-numeric: tabular-nums; }
+
+.terms-bar { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .6rem; }
+.terms-bar button.ghost { padding: .2rem .5rem; font-size: .8125rem; }
+.terms { display: contents; list-style: none; margin: 0; padding: 0; }
+.term {
+  display: inline-flex;
+  align-items: center;
+  background: var(--mark);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  font-size: .8125rem;
+}
+.term button { padding: .15rem .5rem; font-size: inherit; background: transparent; border-color: transparent; }
+.term-text { border-start-start-radius: 999px; border-end-start-radius: 999px; }
+.term-remove { color: var(--muted); border-start-end-radius: 999px; border-end-end-radius: 999px; }
+.term-remove::before { content: "×"; }
+.term-remove:hover { color: var(--danger); }
+
+.speed select { inline-size: auto; padding: .15rem .35rem; font-size: .875rem; }
+
 .file-chip { display: flex; align-items: center; gap: .65rem; padding-block: 1rem; padding-inline: 1rem .75rem; }
 .file-chip .icon { color: var(--accent); }
 .file-chip-text { display: flex; flex: 1; flex-direction: column; min-inline-size: 0; }
