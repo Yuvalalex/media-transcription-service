@@ -26,6 +26,15 @@ def silence(path: Path, seconds: float = 2.0) -> Path:
     return path
 
 
+def long_silence(path: Path, seconds: int = 7200) -> Path:
+    """Low-bitrate mono mp3 (about 7 MB for two hours): long, but cheap to upload."""
+    _ffmpeg(
+        *("-f", "lavfi", "-i", "anullsrc=r=16000:cl=mono", "-t", str(seconds)),
+        *("-c:a", "libmp3lame", "-b:a", "8k", str(path)),
+    )
+    return path
+
+
 def video_without_audio(path: Path, seconds: float = 1.0) -> Path:
     _ffmpeg(
         "-f",

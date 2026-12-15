@@ -28,9 +28,10 @@ class FileStore:
         self.data_dir = data_dir
         self.uploads_dir = data_dir / "uploads"
         self.work_dir = data_dir / "work"
+        self.tmp_dir = data_dir / "tmp"  # the image sets TMPDIR here: spooled upload bodies
 
     def ensure_dirs(self) -> None:
-        for directory in (self.data_dir, self.uploads_dir, self.work_dir):
+        for directory in (self.data_dir, self.uploads_dir, self.work_dir, self.tmp_dir):
             directory.mkdir(parents=True, exist_ok=True)
 
     @staticmethod

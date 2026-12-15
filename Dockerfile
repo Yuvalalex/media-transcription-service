@@ -26,6 +26,7 @@ ENV PATH="/app/.venv/bin:$PATH" \
     PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     DATA_DIR=/data \
+    TMPDIR=/data/tmp \
     HF_HOME=/home/app/.cache/huggingface
 USER 10001
 EXPOSE 8000
