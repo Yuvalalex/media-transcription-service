@@ -24,6 +24,7 @@ class FakeEngine:
         load_delay: float = 0.0,
         load_gate: threading.Event | None = None,
         low_confidence_words: bool = False,
+        script: list[Segment] | None = None,
     ) -> None:
         self.model_name = model_name
         self.segment_count = segment_count
@@ -35,8 +36,10 @@ class FakeEngine:
         self.load_delay = load_delay
         self.load_gate = load_gate
         self.low_confidence_words = low_confidence_words
+        self.script = script  # segments to return instead of generated ones
         self.loaded = False
         self.calls: list[tuple[str | None, str | None]] = []
+        self.prompts: list[str | None] = []
         self.detect_calls = 0
 
     @property
@@ -65,14 +68,34 @@ class FakeEngine:
         should_stop: ShouldStop,
         *,
         hotwords: str | None = None,
+        prompt: str | None = None,
     ) -> Transcript:
         assert self.loaded, "load() must run before transcribe()"
         self.calls.append((language, hotwords))
+        self.prompts.append(prompt)
         if self.transcribe_error is not None:
             raise self.transcribe_error
+        planned = self.script if self.script is not None else self._generated()
+        segments: list[Segment] = []
+        for index, scripted in enumerate(planned):
+            time.sleep(self.delay)
+            segment = scripted.model_copy(update={"id": index})
+            segments.append(segment)
+            on_segment(segment)
+            if should_stop():
+                raise TranscriptionStopped
+        return Transcript(
+            language=language or self.detected[0],
+            language_probability=1.0 if language else self.detected[1],
+            duration=segments[-1].end if segments else 0.0,
+            model=self.model_name,
+            routed_by="requested" if language else "detected",
+            segments=segments,
+        )
+
+    def _generated(self) -> list[Segment]:
         segments: list[Segment] = []
         for index in range(self.segment_count):
-            time.sleep(self.delay)
             start = index * self.segment_seconds
             end = start + self.segment_seconds
             if self.low_confidence_words:
@@ -83,23 +106,14 @@ class FakeEngine:
                 ]
             else:
                 words = [Word(word=f" Segment {index + 1}.", start=start, end=end, probability=0.9)]
-            segment = Segment(
-                id=index,
-                start=start,
-                end=end,
-                text=f"Segment {index + 1}.",
-                avg_logprob=-0.2,
-                words=words,
+            segments.append(
+                Segment(
+                    id=index,
+                    start=start,
+                    end=end,
+                    text=f"Segment {index + 1}.",
+                    avg_logprob=-0.2,
+                    words=words,
+                )
             )
-            segments.append(segment)
-            on_segment(segment)
-            if should_stop():
-                raise TranscriptionStopped
-        return Transcript(
-            language=language or self.detected[0],
-            language_probability=1.0 if language else self.detected[1],
-            duration=self.segment_count * self.segment_seconds,
-            model=self.model_name,
-            routed_by="requested" if language else "detected",
-            segments=segments,
-        )
+        return segments

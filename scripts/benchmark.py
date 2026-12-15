@@ -2,6 +2,7 @@
 
 uv run python -m scripts.benchmark --models tiny,small          (jfk smoke check)
 uv run python -m scripts.benchmark fleurs --langs he_il,en_us --n 40
+uv run python -m scripts.benchmark fleurs --langs en_us --draft-model small   (ADR 0018 cascade)
 
 Limits: jfk is one 11-second English clip, so its WER is a smoke check. FLEURS mode scores a
 seeded sample (default 40 clips, one per sentence) of the FLEURS test split (CC-BY-4.0, read
@@ -34,6 +35,9 @@ from huggingface_hub import hf_hub_download
 
 from app.config import Settings
 from app.engines import build_engine
+from app.engines.base import Engine
+from app.engines.cascade import CascadeEngine
+from app.engines.routing import RoutingEngine
 from app.logging import configure_logging
 from app.services.media import Media
 from scripts.wer_metrics import (
@@ -102,8 +106,17 @@ def run_fleurs(
     clips: list[tuple[str, Path, str]],
     norm: Callable[[str], str],
     seed: int,
+    *,
+    draft: str = "",
+    threshold: float = 0.5,
 ) -> dict[str, Any]:
-    settings = Settings(model_name=model, hebrew_model_name="", log_json=False)
+    settings = Settings(
+        model_name=model,
+        draft_model_name=draft,
+        cascade_word_probability=threshold,
+        hebrew_model_name="",
+        log_json=False,
+    )
     media = Media()
     engine = build_engine(settings)
     started = time.perf_counter()
@@ -133,6 +146,7 @@ def run_fleurs(
                     "wer": jiwer.wer(ref_n, hyp_n),
                 }
             )
+    escalated = _escalated_share(engine)
     del engine
     gc.collect()  # one model resident at a time
     refs, hyps = [r["ref_norm"] for r in rows], [r["hyp_norm"] for r in rows]
@@ -140,6 +154,9 @@ def run_fleurs(
     return {
         "language": language,
         "model": model,
+        "draft_model": draft,
+        "cascade_threshold": threshold if draft else None,
+        "escalated_share": escalated,
         "clips": len(rows),
         "wer": jiwer.wer(refs, hyps),
         "wer_ci95": [low, high],
@@ -148,6 +165,14 @@ def run_fleurs(
         "load_s": load_s,
         "rows": rows,
     }
+
+
+def _escalated_share(engine: Engine) -> float | None:
+    """Share of the audio the refine model re-read (ADR 0018); `None` without a cascade."""
+    general = engine.general if isinstance(engine, RoutingEngine) else engine
+    if isinstance(general, CascadeEngine) and general.audio_seconds:
+        return general.escalated_seconds / general.audio_seconds
+    return None
 
 
 def _cpu_brand() -> str:
@@ -164,19 +189,30 @@ def fleurs_main(args: argparse.Namespace) -> int:
     models = {"he_il": args.he_models, "en_us": args.en_models}
     settings = Settings(log_json=False)
     runs: list[dict[str, Any]] = []
+    # Without a draft model the threshold means nothing: one run per model.
+    thresholds = [0.5]
+    if args.draft_model:
+        thresholds = [float(t) for t in args.cascade_threshold.split(",")]
     with tempfile.TemporaryDirectory() as tmp:
         for lang in (x.strip() for x in args.langs.split(",") if x.strip()):
             language, norm = FLEURS[lang]
             clips = _fetch_clips(lang, args.n, args.seed, Path(tmp) / lang)
             for model in (m.strip() for m in models[lang].split(",") if m.strip()):
-                runs.append(run_fleurs(model, language, clips, norm, args.seed))
-    print("| Language | Model | Clips | WER [95% CI] | CER | RTF | Load s |")
-    print("|----------|-------|-------|--------------|-----|-----|--------|")
+                for t in thresholds:
+                    args_ = (model, language, clips, norm, args.seed)
+                    runs.append(run_fleurs(*args_, draft=args.draft_model, threshold=t))
+    print("| Language | Model | Clips | WER [95% CI] | CER | RTF | Load s | Escalated |")
+    print("|----------|-------|-------|--------------|-----|-----|--------|-----------|")
     for r in runs:
         lo, hi = r["wer_ci95"]
+        name = r["model"]
+        if r["draft_model"]:
+            name = f"{r['draft_model']} -> {name} @{r['cascade_threshold']}"
+        share = "-" if r["escalated_share"] is None else f"{r['escalated_share']:.0%}"
         print(
-            f"| {r['language']} | {r['model']} | {r['clips']} | {r['wer']:.1%} "
-            f"[{lo:.1%}, {hi:.1%}] | {r['cer']:.1%} | {r['rtf']:.2f} | {r['load_s']:.1f} |"
+            f"| {r['language']} | {name} | {r['clips']} | {r['wer']:.1%} "
+            f"[{lo:.1%}, {hi:.1%}] | {r['cer']:.1%} | {r['rtf']:.2f} | {r['load_s']:.1f} "
+            f"| {share} |"
         )
     meta = {
         "cpu": _cpu_brand(),
@@ -201,6 +237,14 @@ def main() -> int:
     parser.add_argument("--langs", default="he_il,en_us", help="fleurs: he_il and/or en_us")
     parser.add_argument("--he-models", default="ivrit-ai/whisper-large-v3-turbo-ct2,large-v3-turbo")
     parser.add_argument("--en-models", default="large-v3-turbo")
+    parser.add_argument(
+        "--draft-model", default="", help="fleurs: DRAFT_MODEL_NAME; each model then refines it"
+    )
+    parser.add_argument(
+        "--cascade-threshold",
+        default="0.5",
+        help="fleurs with --draft-model: comma list of CASCADE_WORD_PROBABILITY, one row each",
+    )
     parser.add_argument("--n", type=int, default=40, help="fleurs: clips per language")
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--out", default="docs/benchmarks/fleurs.json")

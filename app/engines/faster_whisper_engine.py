@@ -80,8 +80,10 @@ class FasterWhisperEngine:
         should_stop: ShouldStop,
         *,
         hotwords: str | None = None,
+        prompt: str | None = None,
     ) -> Transcript:
         options: dict[str, Any] = {
+            "initial_prompt": prompt or None,
             "language": language,
             "beam_size": self.beam_size,
             "vad_filter": True,

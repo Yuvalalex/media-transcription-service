@@ -113,6 +113,8 @@ Environment variables (or `.env`); `app/config.py` is the source of truth, `.env
 |----------|---------|---------|
 | `MODEL_NAME` | `large-v3-turbo` | The speech model used for every language except Hebrew (faster-whisper name or Hugging Face repo). Bigger models are more accurate and slower |
 | `HEBREW_MODEL_NAME` | `ivrit-ai/whisper-large-v3-turbo-ct2` | A second model tuned for Hebrew; Hebrew audio goes here. Empty = one model for all languages (less memory, weaker Hebrew) |
+| `DRAFT_MODEL_NAME` | empty (off) | A small model (for example `small`) that drafts non-Hebrew audio; only the unsure parts go to `MODEL_NAME` ([ADR 0018](docs/adr/0018-draft-and-refine.md)). Measured: no speed gain on short clips, so off |
+| `CASCADE_WORD_PROBABILITY` | `0.5` | With a draft model: a draft segment with any word below this probability is sent to `MODEL_NAME` |
 | `DEVICE` | `cpu` | Where the model runs: `cpu`, `cuda` (NVIDIA GPU) or `auto` |
 | `COMPUTE_TYPE` | `int8` | How compactly the model's numbers are stored (CTranslate2 quantization). `int8` is small and fast on CPU; use `float16` on a GPU |
 | `CPU_THREADS` | `0` | How many CPU cores one transcription may use. 0 = the library's default |
@@ -296,6 +298,7 @@ Settings measured on the same machine and rejected:
 | `CPU_THREADS=6` or `8` | No consistent gain over the default; 8 was slower | Default |
 | ivrit-ai `whisper-large-v3` (not turbo) | WER 25.4% against 21.5% on the same 10 Hebrew clips, and 4.5x slower | Turbo |
 | Apple GPU (`device="mps"`, experimental in CTranslate2 4.9.3) | Failed on every Hebrew clip | CPU |
+| `DRAFT_MODEL_NAME=small`: small model drafts, turbo refines the unsure spans ([ADR 0018](docs/adr/0018-draft-and-refine.md)) | English WER 5.3% against 4.8%, same RTF (0.45), 35% of segments refined | Off (built, one setting away) |
 | VAD silence and threshold sweep | No change to the quiet words that are dropped (see [limitations](docs/benchmarks.md#limitations)) | Defaults |
 
 `make benchmark` keeps a quick smoke check on `tests/data/jfk.flac` (11 s of English): `MODELS=tiny,small,large-v3-turbo`.
@@ -310,9 +313,11 @@ Every shortcut in the code carries a `# TRADE-OFF:` comment. This table is gener
 | `app/api/routes.py:24` | no authentication, every client sees every job (ADR 0010); production would add an auth layer and per-owner jobs (upgrade when the service leaves a trusted network). |
 | `app/api/routes.py:98` | Starlette spools the multipart body to a temp file (TMPDIR=/data/tmp in the image) before this runs, so the rate limit is checked after the body arrives. Production would rate-limit at the proxy and stream uploads straight to object storage. |
 | `app/api/routes.py:120` | one open connection per viewer, fanned out in this process only (ADR 0019); production would publish job changes through a broker so any worker process can serve them (upgrade when the service runs more than one process). |
-| `app/engines/__init__.py:18` | counts every cached model, not just the one downloading, and gives no total; production would ask the hub for the file sizes (upgrade when a real percentage is needed). |
-| `app/engines/faster_whisper_engine.py:106` | a thread cannot be killed, so stop waits for the current segment; production would run the model in a killable subprocess (upgrade when segments take tens of seconds). |
-| `app/engines/faster_whisper_engine.py:142` | the whole file is held in memory as float32 (~460 MB per 2 h job, per running worker); production would stream chunks to the model (upgrade when files exceed 2 h or several workers share a small host). |
+| `app/engines/__init__.py:19` | counts every cached model, not just the one downloading, and gives no total; production would ask the hub for the file sizes (upgrade when a real percentage is needed). |
+| `app/engines/cascade.py:31` | cumulative and unsynchronised, read only by the benchmark; production would export a metric (upgrade when the share must be watched per job). |
+| `app/engines/cascade.py:151` | runs are refined one at a time inside the draft callback, so the draft pauses meanwhile; production would batch runs or refine on a separate worker (upgrade when escalated share is high and jobs are long). |
+| `app/engines/faster_whisper_engine.py:108` | a thread cannot be killed, so stop waits for the current segment; production would run the model in a killable subprocess (upgrade when segments take tens of seconds). |
+| `app/engines/faster_whisper_engine.py:144` | the whole file is held in memory as float32 (~460 MB per 2 h job, per running worker); production would stream chunks to the model (upgrade when files exceed 2 h or several workers share a small host). |
 | `app/services/jobs.py:331` | the cache is shared by all clients (ADR 0016); production would scope the key by owner (upgrade when accounts exist). |
 | `app/services/jobs.py:516` | the whole partial transcript is rewritten on each write, so the interval grows with the segment count; production would append only new segments (upgrade when transcripts exceed a few thousand segments). |
 | `app/services/media.py:74` | cancel and shutdown wait for ffmpeg to finish (14.6 s for a 2-hour file on M1); production would run it with Popen and kill it on stop (upgrade when conversion takes more than ~15 s). |
