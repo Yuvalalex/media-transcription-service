@@ -91,6 +91,38 @@ async def _send_internal_error(send: Send, request_id: str) -> None:
     await send({"type": "http.response.body", "body": body})
 
 
+UI_CSP = (
+    "default-src 'self'; media-src 'self' blob:; style-src 'self'; script-src 'self'; "
+    "img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
+)
+
+
+class SecurityHeadersMiddleware:
+    """Adds nosniff and no-referrer to every response, and the UI's CSP to the page at `/`.
+
+    The CSP stays off `/docs`: Swagger UI needs inline scripts and a CDN that it forbids.
+    """
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        async def send_with_headers(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                headers = message.setdefault("headers", [])
+                headers.append((b"x-content-type-options", b"nosniff"))
+                headers.append((b"referrer-policy", b"no-referrer"))
+                if scope["path"] == "/":
+                    headers.append((b"content-security-policy", UI_CSP.encode()))
+            await send(message)
+
+        await self.app(scope, receive, send_with_headers)
+
+
 class BodySizeLimitMiddleware:
     """Rejects bodies over `max_bytes` with 413, with or without `Content-Length`."""
 
