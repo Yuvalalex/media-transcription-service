@@ -46,11 +46,10 @@ def clip(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, str]:
 
     dest = tmp_path_factory.mktemp("fleurs")
     with tarfile.open(fetch("data/he_il/audio/test.tar.gz")) as tf:
-        for member in tf:
-            if Path(member.name).name == CLIP:
-                tf.extract(member, dest, filter="data")
-                return dest / member.name, reference
-    pytest.fail(f"{CLIP} is not in data/he_il/audio/test.tar.gz at {FLEURS_REVISION}")
+        member = next((m for m in tf if Path(m.name).name == CLIP), None)
+        assert member, f"{CLIP} is not in data/he_il/audio/test.tar.gz at {FLEURS_REVISION}"
+        tf.extract(member, dest, filter="data")
+    return dest / member.name, reference
 
 
 @pytest.fixture(scope="module")
