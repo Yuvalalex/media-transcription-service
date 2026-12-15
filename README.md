@@ -42,7 +42,7 @@ New to speech-to-text? Read [Start here](docs/guides/start-here.md) first.
 ## Prerequisites
 
 - Docker with Compose v2 (the `docker compose` command). Nothing else is needed to run the service.
-- About 3 GB of free RAM with the default setup: two int8 `large-v3-turbo` models (general and Hebrew) are loaded at once, about 3 GB resident ([ADR 0013](docs/adr/0013-language-routing.md)). With `HEBREW_MODEL_NAME=` empty it is about 1.5 GB.
+- About 3 GB of free RAM with the default setup: two int8 `large-v3-turbo` models (general and Hebrew) are loaded at once, about 3 GB resident ([ADR 0013](docs/adr/0013-language-routing.md)). With `HEBREW_MODEL_NAME=` empty it is about 1.5 GB. A 2-hour file needs about 0.5 GB more while it is transcribed (one float32 copy of the audio per running job; reading it peaks at 0.47 GB, measured on Apple M1).
 - About 3.5 GB of free disk for the model download (about 1.6 GB for the general model and as much again for the Hebrew one; about 2 GB with `HEBREW_MODEL_NAME=` empty), plus room for uploads while they run (a 500 MB upload at most, and its WAV).
 - Apple Silicon and other arm64 hosts: the image is built from `python:3.12-slim` and Debian `ffmpeg`, so `docker compose up --build` builds for the host architecture. This has not been verified here on arm64 with the production image; the benchmark numbers below were measured on an Apple M-series CPU with `uv`, not in Docker.
 - For local development only: [uv](https://docs.astral.sh/uv/) and `ffmpeg` (with `ffprobe`) on your `PATH`.
@@ -299,8 +299,11 @@ Every shortcut in the code carries a `# TRADE-OFF:` comment. This table is gener
 | `app/api/routes.py:96` | Starlette spools the multipart body to a temp file (TMPDIR=/data/tmp in the image) before this runs, so the rate limit is checked after the body arrives. Production would rate-limit at the proxy and stream uploads straight to object storage. |
 | `app/api/routes.py:107` | the UI polls and `segments_from` trims the payload; production would push segments with server-sent events (upgrade when many viewers watch long jobs). |
 | `app/engines/__init__.py:18` | counts every cached model, not just the one downloading, and gives no total; production would ask the hub for the file sizes (upgrade when a real percentage is needed). |
-| `app/engines/faster_whisper_engine.py:105` | a thread cannot be killed, so stop waits for the current segment; production would run the model in a killable subprocess (upgrade when segments take tens of seconds). |
-| `app/services/jobs.py:276` | the cache is shared by all clients (ADR 0016); production would scope the key by owner (upgrade when accounts exist). |
+| `app/engines/faster_whisper_engine.py:106` | a thread cannot be killed, so stop waits for the current segment; production would run the model in a killable subprocess (upgrade when segments take tens of seconds). |
+| `app/engines/faster_whisper_engine.py:142` | the whole file is held in memory as float32 (~460 MB per 2 h job, per running worker); production would stream chunks to the model (upgrade when files exceed 2 h or several workers share a small host). |
+| `app/services/jobs.py:277` | the cache is shared by all clients (ADR 0016); production would scope the key by owner (upgrade when accounts exist). |
+| `app/services/jobs.py:442` | the whole partial transcript is rewritten on each write, so the interval grows with the segment count; production would append only new segments (upgrade when transcripts exceed a few thousand segments). |
+| `app/services/media.py:70` | cancel and shutdown wait for ffmpeg to finish (14.6 s for a 2-hour file on M1); production would run it with Popen and kill it on stop (upgrade when conversion takes more than ~15 s). |
 | `app/services/rate_limit.py:12` | in-process memory, keyed by the connection's peer IP. Production would keep the window in Redis (shared across replicas) and read the client IP from a trusted proxy header. |
 | `Dockerfile:36` | one uvicorn worker on purpose (ADR 0001): the model, queue and rate limiter live in process memory. Production would scale with a shared queue and separate workers. |
 <!-- tradeoffs:end -->

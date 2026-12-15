@@ -18,6 +18,7 @@ log = get_logger("app.engines.faster_whisper")
 
 DETECTION_SECONDS = 120  # read this much audio; VAD keeps the speech, Whisper looks at 30 s of it
 SAMPLE_RATE = 16000
+CHUNK_FRAMES = 1_000_000  # WAV read size: bounds the int16 temporaries to 2 MB
 
 
 class FasterWhisperEngine:
@@ -138,9 +139,23 @@ def _to_segment(index: int, raw: Any) -> Segment:
     )
 
 
+# TRADE-OFF: the whole file is held in memory as float32 (~460 MB per 2 h job, per running
+# worker); production would stream chunks to the model (upgrade when files exceed 2 h or
+# several workers share a small host).
 def _read_wav(path: Path, seconds: int | None = None) -> np.ndarray[Any, np.dtype[np.float32]]:
     """Normalized audio (16 kHz mono 16-bit WAV) as float32 samples; optionally only the head."""
     with wave.open(str(path)) as wav:
-        count = wav.getnframes() if seconds is None else seconds * wav.getframerate()
-        frames = wav.readframes(count)
-    return np.frombuffer(frames, dtype=np.int16).astype(np.float32) / 32768.0
+        count = wav.getnframes()
+        if seconds is not None:
+            count = min(count, seconds * wav.getframerate())
+        out = np.empty(count, dtype=np.float32)  # one output array; chunks keep the rest small
+        done = 0
+        while done < count:
+            chunk = np.frombuffer(wav.readframes(min(CHUNK_FRAMES, count - done)), dtype=np.int16)
+            if chunk.size == 0:
+                break
+            out[done : done + chunk.size] = chunk
+            done += chunk.size
+    out = out[:done]
+    out /= 32768.0
+    return out

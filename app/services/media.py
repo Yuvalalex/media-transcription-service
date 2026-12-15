@@ -67,6 +67,9 @@ class Media:
     def to_wav16k_mono(self, source: Path, target: Path, duration: float) -> None:
         """Normalized audio: 16 kHz mono PCM WAV. Deletes a partial target on failure."""
         timeout = duration * self.convert_timeout_factor + self.convert_timeout_floor
+        # TRADE-OFF: cancel and shutdown wait for ffmpeg to finish (14.6 s for a 2-hour file on
+        # M1); production would run it with Popen and kill it on stop (upgrade when conversion
+        # takes more than ~15 s).
         try:
             result = subprocess.run(  # noqa: S603 - fixed argv, paths are server-generated
                 [
