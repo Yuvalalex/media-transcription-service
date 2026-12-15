@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from pathlib import Path
 from urllib.parse import unquote
 
@@ -9,6 +10,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.domain.models import JobStatus
+from app.domain.quality import WORD_PROBABILITY_THRESHOLD
 from app.engines.fake import FakeEngine
 from tests import media_fixtures as fx
 from tests.conftest import wait_status
@@ -116,6 +118,50 @@ def test_config_lists_limits_and_models(client: TestClient) -> None:
     assert body["models"]["state"] == "ready"
 
 
+def test_config_tells_the_ui_which_languages_are_rtl_and_the_confidence_threshold(
+    client: TestClient,
+) -> None:
+    body = client.get("/api/v1/config").json()
+
+    assert body["rtl_languages"] == ["ar", "fa", "he", "ps", "sd", "ur", "yi"]
+    assert body["low_confidence_word_probability"] == WORD_PROBABILITY_THRESHOLD
+
+
 def test_ready_and_openapi(client: TestClient) -> None:
     assert client.get("/ready").json() == {"status": "ready", "reason": None}
     assert "/api/v1/transcriptions" in client.get("/openapi.json").json()["paths"]
+
+
+def _processing_with_segments(client: TestClient, job_id: str, minimum: int) -> list[dict]:  # type: ignore[type-arg]
+    # Progress is written at most once per second, so wait for the second write.
+    for _ in range(300):
+        segments = client.get(f"{URL}/{job_id}").json()["partial_segments"] or []
+        if len(segments) >= minimum:
+            return segments
+        time.sleep(0.02)
+    raise AssertionError("no partial segments appeared")
+
+
+@pytest.mark.parametrize("engine", [FakeEngine(segment_count=300, delay=0.02)])
+def test_segments_from_returns_only_segments_after_the_cursor(
+    client: TestClient, tmp_path: Path
+) -> None:
+    job_id = _create(client, tmp_path)
+    full = _processing_with_segments(client, job_id, minimum=3)
+
+    tail = client.get(f"{URL}/{job_id}", params={"segments_from": 2}).json()["partial_segments"]
+    past_end = client.get(f"{URL}/{job_id}", params={"segments_from": 100000}).json()
+    client.post(f"{URL}/{job_id}/cancel")
+
+    assert tail[0]["id"] == 2
+    assert tail[: len(full) - 2] == full[2:]
+    assert past_end["partial_segments"] == []
+
+
+def test_negative_segments_from_is_rejected(client: TestClient, tmp_path: Path) -> None:
+    job_id = _create(client, tmp_path)
+
+    response = client.get(f"{URL}/{job_id}", params={"segments_from": -1})
+
+    assert response.status_code == 400
+    assert response.json()["error"]["code"] == "invalid_request"

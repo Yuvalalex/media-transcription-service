@@ -7,14 +7,15 @@ from pathlib import Path
 from typing import Annotated, Literal
 from urllib.parse import quote
 
-from fastapi import APIRouter, File, Form, Request, Response, UploadFile, status
+from fastapi import APIRouter, File, Form, Query, Request, Response, UploadFile, status
 from fastapi.responses import FileResponse, JSONResponse
 
 from app.api.schemas import API, ConfigOut, JobOut, LimitsOut, ModelsOut, ReadyOut
 from app.config import ALLOWED_EXTENSIONS, Settings
 from app.domain.formats import MEDIA_TYPES, render
-from app.domain.languages import LANGUAGES
+from app.domain.languages import LANGUAGES, RTL_LANGUAGES
 from app.domain.models import JobStatus
+from app.domain.quality import WORD_PROBABILITY_THRESHOLD
 from app.errors import NotReady
 from app.services.intake import Intake
 from app.services.jobs import JobService
@@ -44,10 +45,10 @@ async def _read_chunks(upload: UploadFile) -> AsyncIterator[bytes]:
         yield chunk
 
 
-async def _job_out(jobs: JobService, job_id: str) -> JobOut:
+async def _job_out(jobs: JobService, job_id: str, segments_from: int = 0) -> JobOut:
     job = await jobs.get(job_id)
     position = await jobs.queue_position(job_id) if job.status is JobStatus.QUEUED else None
-    return JobOut.from_job(job, position)
+    return JobOut.from_job(job, position, segments_from)
 
 
 @router.get("/", include_in_schema=False)
@@ -102,9 +103,17 @@ async def create_transcription(
     return await _job_out(_jobs(request), job.id)
 
 
+# TRADE-OFF: the UI polls and `segments_from` trims the payload; production would push segments
+# with server-sent events (upgrade when many viewers watch long jobs).
 @api.get("/transcriptions/{job_id}", response_model=JobOut, summary="Job status and transcript")
-async def get_transcription(request: Request, job_id: str) -> JobOut:
-    return await _job_out(_jobs(request), job_id)
+async def get_transcription(
+    request: Request,
+    job_id: str,
+    segments_from: Annotated[
+        int, Query(ge=0, description="Skip the first N partial segments while processing")
+    ] = 0,
+) -> JobOut:
+    return await _job_out(_jobs(request), job_id, segments_from)
 
 
 @api.get(
@@ -172,6 +181,8 @@ async def get_config(request: Request) -> ConfigOut:
             device=settings.device,
             compute_type=settings.compute_type,
         ),
+        rtl_languages=sorted(RTL_LANGUAGES),
+        low_confidence_word_probability=WORD_PROBABILITY_THRESHOLD,
     )
 
 

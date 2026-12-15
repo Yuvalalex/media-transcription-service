@@ -40,24 +40,30 @@
       <progress id="upload-progress" max="100" value="0" hidden aria-label="Upload progress"></progress>
     </form>
 
-    <section id="job" hidden aria-labelledby="job-title">
+    <section id="job" class="card" hidden aria-labelledby="job-title">
       <h2 id="job-title">Transcription</h2>
       <p id="job-file" class="muted"></p>
       <p id="job-status" role="status" aria-live="polite"></p>
       <progress id="job-progress" max="100" value="0" hidden aria-label="Transcription progress"></progress>
-      <p id="partial" class="partial" dir="auto" hidden></p>
 
       <div class="row actions">
         <button id="cancel" type="button" hidden>Cancel</button>
         <button id="delete" type="button">Delete</button>
       </div>
 
-      <div id="result" hidden>
-        <p id="meta" class="meta"></p>
-        <div id="downloads" class="row actions" aria-label="Downloads"></div>
-        <audio id="audio" controls hidden></audio>
-        <video id="video" controls playsinline hidden></video>
-        <ol id="segments" class="segments"></ol>
+      <p id="meta" class="meta"></p>
+      <div id="downloads" class="row actions" aria-label="Downloads" hidden></div>
+
+      <div class="stage">
+        <div class="player">
+          <audio id="audio" controls hidden></audio>
+          <video id="video" controls playsinline hidden></video>
+          <div class="row toggles">
+            <label class="check"><input id="follow" type="checkbox" checked> Follow playback</label>
+            <label class="check"><input id="unsure" type="checkbox" checked> Highlight unsure words</label>
+          </div>
+        </div>
+        <ol id="segments" class="segments" dir="auto"></ol>
       </div>
     </section>
   </main>

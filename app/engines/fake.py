@@ -21,6 +21,7 @@ class FakeEngine:
         load_error: Exception | None = None,
         transcribe_error: Exception | None = None,
         load_delay: float = 0.0,
+        low_confidence_words: bool = False,
     ) -> None:
         self.model_name = model_name
         self.segment_count = segment_count
@@ -30,6 +31,7 @@ class FakeEngine:
         self.load_error = load_error
         self.transcribe_error = transcribe_error
         self.load_delay = load_delay
+        self.low_confidence_words = low_confidence_words
         self.loaded = False
         self.calls: list[tuple[str | None, str | None]] = []
         self.detect_calls = 0
@@ -66,13 +68,21 @@ class FakeEngine:
             time.sleep(self.delay)
             start = index * self.segment_seconds
             end = start + self.segment_seconds
+            if self.low_confidence_words:
+                middle = start + self.segment_seconds / 2
+                words = [
+                    Word(word=" Segment", start=start, end=middle, probability=0.9),
+                    Word(word=f" {index + 1}.", start=middle, end=end, probability=0.2),
+                ]
+            else:
+                words = [Word(word=f" Segment {index + 1}.", start=start, end=end, probability=0.9)]
             segment = Segment(
                 id=index,
                 start=start,
                 end=end,
                 text=f"Segment {index + 1}.",
                 avg_logprob=-0.2,
-                words=[Word(word=f" Segment {index + 1}.", start=start, end=end, probability=0.9)],
+                words=words,
             )
             segments.append(segment)
             on_segment(segment)

@@ -19,6 +19,7 @@ dev = [
     "httpx>=0.29.0",
     "jiwer>=4.0.0",
     "mypy>=2.4.1",
+    "playwright>=1.63,<1.64",
     "pre-commit>=4.7.0",
     "pytest>=9.2.0",
     "pytest-asyncio>=1.5.0",
@@ -57,8 +58,9 @@ ignore_missing_imports = true
 testpaths = ["tests"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
-addopts = "-ra --strict-markers -m 'not e2e and not slow'"
+addopts = "-ra --strict-markers -m 'not e2e and not slow and not browser'"
 markers = [
+    "browser: drives the real UI in headless Chromium (Playwright)",
     "e2e: runs a real Whisper model (downloads it on first run)",
     "slow: long-running stress tests (2-hour file)",
 ]
