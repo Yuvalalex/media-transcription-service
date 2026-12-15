@@ -4,6 +4,9 @@
 - The server's peak RSS grows by < 500 MB (the file is streamed to disk, never held in memory).
 - The duration limit is exact: 7200 s is accepted, 7201 s is `media_too_long`.
 - A running job is `cancelled` within 10 s of the cancel request.
+
+It runs with `FakeEngine`, so it measures the service (upload, queue, health, cancel), not the
+real model's memory; that number is in the README Prerequisites.
 """
 
 from __future__ import annotations
