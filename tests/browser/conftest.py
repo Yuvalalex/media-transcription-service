@@ -64,7 +64,11 @@ def playwright_instance() -> Iterator[Playwright]:
 @pytest.fixture(scope="module")
 def browser(playwright_instance: Playwright) -> Iterator[Browser]:
     chromium = playwright_instance.chromium.launch(
-        args=["--autoplay-policy=no-user-gesture-required"]
+        args=[
+            "--autoplay-policy=no-user-gesture-required",
+            "--use-fake-device-for-media-stream",  # a synthetic microphone for the Record button
+            "--use-fake-ui-for-media-stream",
+        ]
     )
     yield chromium
     chromium.close()
@@ -88,7 +92,7 @@ def open_page(browser: Browser, base_url: str, console_errors: list[str]) -> Ite
             device_scale_factor=2,
             viewport={"width": width, "height": 900},
             locale=locale,
-            permissions=["clipboard-read", "clipboard-write"],
+            permissions=["clipboard-read", "clipboard-write", "microphone"],
         )
         contexts.append(context)
         if init_script:
