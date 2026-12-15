@@ -3,74 +3,143 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Media Transcription</title>
+  <title>Transcribe</title>
   <link rel="stylesheet" href="/static/styles.css">
   <script src="/static/app.js" defer></script>
 </head>
 <body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <h1 class="brand">
+        <svg class="icon mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M4 10v4M8 6v12M12 3v18M16 7v10M20 10v4"/></svg>
+        Transcribe
+      </h1>
+      <div class="topbar-end">
+        <span id="model-chip" class="chip" data-state="loading">Loading model…</span>
+        <button id="theme-toggle" type="button" class="ghost" aria-label="Theme: System. Switch to Light">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 0 0 16z" fill="currentColor"/></svg>
+          <span id="theme-label">System</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
   <main>
-    <h1>Media Transcription</h1>
-    <p class="muted">Upload an audio or video file and get a timestamped transcript.</p>
-
-    <div id="error" class="error" role="alert" hidden>
-      <span id="error-message"></span>
-      <small id="error-request-id"></small>
-    </div>
-
-    <div id="model-status" class="notice" role="status" aria-live="polite" hidden>
-      <span id="model-status-text"></span>
-      <small id="model-status-progress"></small>
-    </div>
-
-    <form id="upload-form">
-      <label id="drop" class="drop" for="file">
-        <span id="drop-text">Drop a file here or click to choose one</span>
-        <small id="limits" class="muted"></small>
-        <input id="file" type="file" required>
-      </label>
-
-      <div class="row">
-        <div class="field">
-          <label for="language">Language</label>
-          <select id="language"><option value="">Auto-detect</option></select>
+    <div class="notices">
+      <div id="error" class="error" role="alert" hidden>
+        <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7.5v5.5M12 16.5v.01"/></svg>
+        <div class="error-body">
+          <span id="error-message"></span>
+          <small id="error-request-id"></small>
         </div>
-        <div class="field grow">
-          <label for="hotwords">Names and terms (optional)</label>
-          <input id="hotwords" type="text" maxlength="500" autocomplete="off"
-                 placeholder="Names, places and jargon the model should expect">
-        </div>
+        <button id="error-dismiss" type="button" class="ghost icon-only" aria-label="Dismiss">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+        </button>
       </div>
 
-      <button id="submit" type="submit">Transcribe</button>
-      <progress id="upload-progress" max="100" value="0" hidden aria-label="Upload progress"></progress>
-    </form>
-
-    <section id="job" class="card" hidden aria-labelledby="job-title">
-      <h2 id="job-title">Transcription</h2>
-      <p id="job-file" class="muted"></p>
-      <p id="job-status" role="status" aria-live="polite"></p>
-      <progress id="job-progress" max="100" value="0" hidden aria-label="Transcription progress"></progress>
-
-      <div class="row actions">
-        <button id="cancel" type="button" hidden>Cancel</button>
-        <button id="delete" type="button">Delete</button>
+      <div id="model-status" class="notice" role="status" aria-live="polite" hidden>
+        <span id="model-status-text"></span>
+        <small id="model-status-progress"></small>
       </div>
+    </div>
 
-      <p id="meta" class="meta"></p>
-      <div id="downloads" class="row actions" aria-label="Downloads" hidden></div>
-
-      <div class="stage">
-        <div class="player">
-          <audio id="audio" controls hidden></audio>
-          <video id="video" controls playsinline hidden></video>
-          <div class="row toggles">
-            <label class="check"><input id="follow" type="checkbox" checked> Follow playback</label>
-            <label class="check"><input id="unsure" type="checkbox" checked> Highlight unsure words</label>
+    <div class="layout">
+      <aside class="panel upload-panel">
+        <h2>New transcription</h2>
+        <form id="upload-form">
+          <div id="drop" class="drop">
+            <label id="drop-prompt" class="drop-prompt" for="file">
+              <svg class="drop-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16V4m0 0L7 9m5-5 5 5M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/></svg>
+              <span class="drop-title">Drop audio or video here</span>
+              <span class="drop-sub">or choose a file</span>
+            </label>
+            <input id="file" type="file">
+            <div id="file-chip" class="file-chip" hidden>
+              <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8zM14 3v5h5"/></svg>
+              <span class="file-chip-text">
+                <span id="file-name" class="file-name"></span>
+                <span id="file-size" class="muted small"></span>
+              </span>
+              <button id="file-remove" type="button" class="ghost icon-only" aria-label="Remove file">
+                <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+              </button>
+            </div>
           </div>
+          <p id="limits" class="muted small"></p>
+
+          <div class="field">
+            <label for="language">Language</label>
+            <select id="language"><option value="">Auto-detect</option></select>
+          </div>
+          <div class="field">
+            <label for="hotwords">Names and terms (optional)</label>
+            <input id="hotwords" type="text" maxlength="500" autocomplete="off"
+                   placeholder="Names, places and jargon the model should expect">
+          </div>
+
+          <button id="submit" type="submit" class="primary block">Transcribe</button>
+          <div id="upload-status" class="progress" hidden>
+            <progress id="upload-progress" max="100" value="0" aria-label="Upload progress"></progress>
+            <span id="upload-percent" class="small">0%</span>
+          </div>
+        </form>
+      </aside>
+
+      <div class="results">
+        <div id="empty" class="panel empty">
+          <svg class="empty-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M4 11h10M4 16h13M4 21h7"/></svg>
+          <h2>Your transcript appears here</h2>
+          <p class="muted">Segments show up live while the file is transcribed. Click any word to play from it.</p>
         </div>
-        <ol id="segments" class="segments" dir="auto"></ol>
+
+        <section id="job" class="panel job" hidden aria-labelledby="job-file">
+          <div class="job-head">
+            <div class="job-title">
+              <h2 id="job-file" class="page-title"></h2>
+              <p id="job-status" class="pill" data-status="queued" role="status" aria-live="polite"></p>
+            </div>
+            <div class="job-actions">
+              <button id="cancel" type="button" hidden>Cancel</button>
+              <button id="delete" type="button" class="danger">Delete</button>
+            </div>
+          </div>
+
+          <div id="job-progress-box" class="progress" hidden>
+            <progress id="job-progress" max="100" value="0" aria-label="Transcription progress"></progress>
+            <span id="job-percent" class="small">0%</span>
+          </div>
+
+          <dl id="meta" class="meta"></dl>
+          <div id="result-actions" class="result-actions" hidden>
+            <div id="downloads" class="segmented" role="group" aria-label="Download"></div>
+            <button id="copy" type="button">Copy text</button>
+            <span id="copy-status" class="muted small" role="status" aria-live="polite"></span>
+          </div>
+
+          <div class="stage">
+            <div class="player">
+              <audio id="audio" controls hidden></audio>
+              <video id="video" controls playsinline hidden></video>
+              <div class="toggles">
+                <label class="check"><input id="follow" type="checkbox" checked> Follow playback</label>
+                <label class="check"><input id="unsure" type="checkbox" checked> Highlight unsure words</label>
+              </div>
+              <div id="timeline" class="timeline" role="img" aria-label="" dir="ltr" hidden>
+                <span id="playhead" class="playhead"></span>
+              </div>
+            </div>
+            <div id="skeleton" class="skeleton" aria-hidden="true" hidden>
+              <span class="skeleton-line"></span>
+              <span class="skeleton-line"></span>
+              <span class="skeleton-line"></span>
+            </div>
+            <ol id="segments" class="segments" dir="auto"></ol>
+          </div>
+        </section>
       </div>
-    </section>
+    </div>
   </main>
+
+  <div id="page-drop" class="page-drop" aria-hidden="true" hidden>Drop to add the file</div>
 </body>
 </html>

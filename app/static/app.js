@@ -27,6 +27,41 @@ let frame = null;
 
 const reducedMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 
+// ---------- theme ----------
+
+const THEMES = ["system", "light", "dark"];
+const THEME_NAMES = { system: "System", light: "Light", dark: "Dark" };
+
+function storedTheme() {
+  try {
+    const value = localStorage.getItem("theme");
+    return THEMES.includes(value) ? value : "system";
+  } catch {
+    // Storage can be blocked (privacy mode): the theme then just follows the OS for this visit.
+    return "system";
+  }
+}
+
+function applyTheme(theme) {
+  const root = document.documentElement;
+  if (theme === "system") root.removeAttribute("data-theme");
+  else root.dataset.theme = theme;
+  const next = THEMES[(THEMES.indexOf(theme) + 1) % THEMES.length];
+  $("theme-label").textContent = THEME_NAMES[theme];
+  $("theme-toggle").setAttribute(
+    "aria-label",
+    `Theme: ${THEME_NAMES[theme]}. Switch to ${THEME_NAMES[next]}`,
+  );
+  try {
+    if (theme === "system") localStorage.removeItem("theme");
+    else localStorage.setItem("theme", theme);
+  } catch {
+    // Not persisted when storage is blocked; the choice still applies to this page.
+  }
+}
+
+// ---------- errors ----------
+
 function showError(message, requestId) {
   $("error-message").textContent = message;
   $("error-request-id").textContent = requestId ? `Request ID: ${requestId}` : "";
@@ -101,6 +136,12 @@ function chosenFile() {
   return $("file").files[0] || null;
 }
 
+function formatSize(bytes) {
+  return bytes < 1024 * 1024
+    ? `${Math.max(1, Math.round(bytes / 1024))} KB`
+    : `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
 function setFile(file) {
   const input = $("file");
   if (file) {
@@ -108,7 +149,17 @@ function setFile(file) {
     transfer.items.add(file);
     input.files = transfer.files;
   }
-  $("drop-text").textContent = chosenFile() ? chosenFile().name : "Drop a file here or click to choose one";
+  const chosen = chosenFile();
+  $("file-chip").hidden = !chosen;
+  $("drop-prompt").hidden = !!chosen;
+  $("file-name").textContent = chosen ? chosen.name : "";
+  $("file-size").textContent = chosen ? formatSize(chosen.size) : "";
+}
+
+function removeFile() {
+  $("file").value = "";
+  setFile(null);
+  $("file").focus();
 }
 
 function fileProblem(file) {
@@ -136,7 +187,10 @@ function upload(file) {
   xhr.open("POST", `${API}/transcriptions`);
   xhr.responseType = "text";
   xhr.upload.onprogress = (event) => {
-    if (event.lengthComputable) $("upload-progress").value = (event.loaded / event.total) * 100;
+    if (!event.lengthComputable) return;
+    const percent = (event.loaded / event.total) * 100;
+    $("upload-progress").value = percent;
+    $("upload-percent").textContent = `${Math.round(percent)}%`;
   };
   xhr.onerror = () => {
     endUpload();
@@ -158,13 +212,14 @@ function upload(file) {
   };
   $("submit").disabled = true;
   $("upload-progress").value = 0;
-  $("upload-progress").hidden = false;
+  $("upload-percent").textContent = "0%";
+  $("upload-status").hidden = false;
   xhr.send(form);
 }
 
 function endUpload() {
   $("submit").disabled = false;
-  $("upload-progress").hidden = true;
+  $("upload-status").hidden = true;
 }
 
 // ---------- job lifecycle ----------
@@ -183,8 +238,9 @@ function startJob(body, file) {
   clearTimeout(pollTimer);
   releaseMedia();
   setRows([], []);
-  $("meta").textContent = "";
-  $("downloads").hidden = true;
+  $("meta").replaceChildren();
+  $("result-actions").hidden = true;
+  $("copy-status").textContent = "";
 
   // The user's own file plays back locally; the server has no media endpoint.
   // A browser-minted blob: URL over the file's bytes (slice copies nothing), never its name or text.
@@ -194,6 +250,7 @@ function startJob(body, file) {
   player.hidden = false;
 
   $("job-file").textContent = file.name;
+  $("empty").hidden = true;
   $("job").hidden = false;
   render(body);
 }
@@ -201,12 +258,16 @@ function startJob(body, file) {
 function render(next) {
   job = next;
   const terminal = TERMINAL.has(job.status);
+  const percent = Math.round(job.progress * 100);
   $("cancel").hidden = terminal;
-  $("job-progress").hidden = job.status !== "processing";
+  $("job-progress-box").hidden = job.status !== "processing";
   $("job-progress").value = job.progress * 100;
+  $("job-percent").textContent = `${percent}%`;
   applyDirection();
 
   if (job.status === "processing" && job.partial_segments) appendLive(job.partial_segments);
+  $("skeleton").hidden = terminal || rows.length > 0;
+  $("job-status").dataset.status = job.status;
   $("job-status").textContent = statusText();
   if (job.status === "completed") renderResult();
   if (job.status === "failed" && job.error) showEnvelope({ error: job.error }, "The transcription failed.");
@@ -256,6 +317,7 @@ async function deleteJob() {
   setRows([], []);
   job = null;
   $("job").hidden = true;
+  $("empty").hidden = false;
   clearError();
 }
 
@@ -264,28 +326,48 @@ async function deleteJob() {
 function renderResult() {
   const t = job.transcript;
   const language = config.languages[t.language] || t.language;
-  const parts = [
-    `${language} (${t.routed_by})`,
-    `model ${t.model}`,
-    `${formatTime(t.duration)} long`,
+  const stats = [
+    ["Language", `${language} (${t.routed_by})`],
+    ["Model", t.model],
+    ["Length", formatTime(t.duration)],
   ];
-  if (job.rtf != null) parts.push(`RTF ${job.rtf}`);
-  if (job.cached_from) parts.push("served from cache");
+  if (job.rtf != null) stats.push(["Speed (RTF)", String(job.rtf)]);
 
   // One swap, so the list never shows empty between the live segments and the final ones.
   const built = t.segments.map((segment) => segmentItem(segment, false));
   setRows(built.map((b) => b.row), built.map((b) => b.item));
   const unsure = $("segments").querySelectorAll(".word.low").length;
-  if (unsure) parts.push(`${unsure} unsure ${unsure === 1 ? "word" : "words"}`);
-  $("meta").textContent = parts.join(" · ");
+  if (unsure) stats.push(["Needs checking", `${unsure} unsure ${unsure === 1 ? "word" : "words"}`]);
+  const nodes = stats.map(([label, value]) => stat(label, value));
+  if (job.cached_from) nodes.push(stat("Source", "From cache", "tag"));
+  $("meta").replaceChildren(...nodes);
 
   $("downloads").replaceChildren(
     ...Object.entries(job.links.download).map(([format, href]) =>
       el("a", { href, textContent: format.toUpperCase(), className: "button", download: "" }),
     ),
   );
-  $("downloads").hidden = false;
+  $("result-actions").hidden = false;
   if (player && player.currentTime > 0) syncPlayback(); // The list was swapped under the playhead.
+}
+
+function stat(label, value, className = "") {
+  return el("div", { className: "stat" }, el("dt", { textContent: label }), el("dd", { textContent: value, className }));
+}
+
+let copiedTimer = null;
+
+async function copyText() {
+  const text = job.transcript.segments.map((segment) => segment.text.trim()).join("\n");
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch {
+    showError("Could not copy the text. Allow clipboard access or download a file instead.");
+    return;
+  }
+  $("copy-status").textContent = "Copied";
+  clearTimeout(copiedTimer);
+  copiedTimer = setTimeout(() => ($("copy-status").textContent = ""), 2000);
 }
 
 // ---------- segment list ----------
@@ -295,6 +377,44 @@ function setRows(newRows, items) {
   currentRow = -1;
   currentWord = null;
   $("segments").replaceChildren(...items);
+  for (const old of $("timeline").querySelectorAll(".slice")) old.remove();
+  timelineTotal = 0;
+  $("playhead").before(...rows.map((row, index) => sliceFor(row, index)));
+  updateTimeline();
+}
+
+// ---------- confidence timeline ----------
+
+// TRADE-OFF: one DOM node per segment, gaps between segments are not drawn; production would draw
+// a canvas with time-proportional buckets (upgrade when 2-hour files make the strip slow).
+let timelineTotal = 0;
+
+function sliceFor(row, index) {
+  row.weight = Math.max(row.end - row.start, 0.05);
+  row.offset = timelineTotal;
+  timelineTotal += row.weight;
+  const slice = el("span", { className: row.unsure ? "slice unsure" : "slice" });
+  slice.style.flexGrow = row.weight;
+  slice.dataset.index = index;
+  slice.setAttribute("aria-hidden", "true");
+  return slice;
+}
+
+function updateTimeline() {
+  const timeline = $("timeline");
+  timeline.hidden = rows.length === 0;
+  const count = rows.length;
+  const unsure = rows.filter((row) => row.unsure).length;
+  const need = unsure === 0 ? "none need checking" : `${unsure} ${unsure === 1 ? "needs" : "need"} checking`;
+  timeline.setAttribute("aria-label", `${count} segment${count === 1 ? "" : "s"}, ${need}`);
+}
+
+function movePlayhead(t) {
+  if (!rows.length) return;
+  const row = rows[startedRowAt(t)] || rows[0];
+  const duration = row.end - row.start;
+  const inside = duration > 0 ? Math.min(Math.max((t - row.start) / duration, 0), 1) : 0;
+  $("playhead").style.insetInlineStart = `${((row.offset + inside * row.weight) / timelineTotal) * 100}%`;
 }
 
 function appendLive(incoming) {
@@ -306,8 +426,11 @@ function appendLive(incoming) {
   // Follow the newest segment only when the reader is already at the bottom.
   const atBottom = !last || last.getBoundingClientRect().bottom <= innerHeight + NEAR_BOTTOM_PX;
   const built = segments.map((segment) => segmentItem(segment, true));
+  const first = rows.length;
   rows.push(...built.map((b) => b.row));
   list.append(...built.map((b) => b.item));
+  $("playhead").before(...built.map((b, i) => sliceFor(b.row, first + i)));
+  updateTimeline();
   if (atBottom) built[built.length - 1].item.scrollIntoView({ block: "nearest" });
 }
 
@@ -365,6 +488,7 @@ function segmentItem(segment, fresh) {
     item,
     start: segment.start,
     end: segment.end,
+    unsure: segment.flags.length > 0 || nodes.some((node) => node.classList.contains("low")),
     words: words.map((w, i) => ({ node: nodes[i], start: w.start, end: w.end })),
   };
   return { row, item };
@@ -382,7 +506,7 @@ function seekTo(seconds) {
 // ---------- playback sync ----------
 
 // Last row whose start <= t, if t is still before its end. Lists can hold thousands of segments.
-function rowIndexAt(t) {
+function startedRowAt(t) {
   let low = 0;
   let high = rows.length - 1;
   let found = -1;
@@ -395,6 +519,11 @@ function rowIndexAt(t) {
       high = mid - 1;
     }
   }
+  return found;
+}
+
+function rowIndexAt(t) {
+  const found = startedRowAt(t);
   return found >= 0 && t < rows[found].end ? found : -1;
 }
 
@@ -424,6 +553,7 @@ function setCurrentWord(node) {
 function syncPlayback() {
   if (!player) return;
   const t = player.currentTime;
+  movePlayhead(t);
   const index = rowIndexAt(t);
   setCurrentRow(index);
   let node = null;
@@ -447,19 +577,31 @@ function startTicking() {
 // ---------- wiring ----------
 
 function wire() {
+  applyTheme(storedTheme());
+  $("theme-toggle").addEventListener("click", () => {
+    const current = document.documentElement.dataset.theme || "system";
+    applyTheme(THEMES[(THEMES.indexOf(current) + 1) % THEMES.length]);
+  });
+  $("error-dismiss").addEventListener("click", clearError);
+
   $("file").addEventListener("change", () => setFile(null));
-  const drop = $("drop");
+  $("file-remove").addEventListener("click", removeFile);
+  // A file can be dropped anywhere on the page; the overlay tells the user so.
+  const hasFiles = (event) => event.dataTransfer && event.dataTransfer.types.includes("Files");
   for (const type of ["dragenter", "dragover"]) {
-    drop.addEventListener(type, (event) => {
+    document.addEventListener(type, (event) => {
+      if (!hasFiles(event)) return;
       event.preventDefault();
-      drop.classList.add("over");
+      $("page-drop").hidden = false;
     });
   }
-  for (const type of ["dragleave", "drop"]) {
-    drop.addEventListener(type, () => drop.classList.remove("over"));
-  }
-  drop.addEventListener("drop", (event) => {
+  document.addEventListener("dragleave", (event) => {
+    if (!event.relatedTarget) $("page-drop").hidden = true;
+  });
+  document.addEventListener("drop", (event) => {
+    if (!hasFiles(event)) return;
     event.preventDefault();
+    $("page-drop").hidden = true;
     if (event.dataTransfer.files[0]) setFile(event.dataTransfer.files[0]);
   });
 
@@ -474,6 +616,11 @@ function wire() {
   });
   $("cancel").addEventListener("click", cancelJob);
   $("delete").addEventListener("click", deleteJob);
+  $("copy").addEventListener("click", copyText);
+  $("timeline").addEventListener("click", (event) => {
+    const slice = event.target.closest(".slice");
+    if (slice) seekTo(rows[Number(slice.dataset.index)].start);
+  });
   for (const id of ["audio", "video"]) {
     const media = $(id);
     const whenCurrent = (fn) => () => {
@@ -502,6 +649,11 @@ const MODEL_LOADING_TEXT =
   "Loading the transcription model… The first start downloads it once (about 3 GB) and can " +
   "take several minutes. You can upload now: your file waits in the queue.";
 
+function setChip(state, text) {
+  $("model-chip").dataset.state = state;
+  $("model-chip").textContent = text;
+}
+
 function showModelStatus(text, downloadedMb) {
   $("model-status-text").textContent = text;
   $("model-status-progress").textContent =
@@ -517,14 +669,18 @@ async function checkModelStatus() {
     const body = await response.json().catch(() => ({}));
     if (response.ok) {
       $("model-status").hidden = true;
+      setChip("ready", "Ready");
       again = false;
     } else if (body.reason === "model_failed") {
       $("model-status").hidden = true;
+      setChip("failed", "Model failed");
       showError("The transcription model failed to load. Check the server logs (make logs).");
       again = false;
     } else if (body.reason === "low_disk") {
+      setChip("warn", "Low disk");
       showModelStatus("The server is low on disk space; new uploads may be refused.", 0);
     } else if (body.reason === "model_loading") {
+      setChip("loading", "Loading model…");
       showModelStatus(MODEL_LOADING_TEXT, body.downloaded_mb);
     }
   } catch {
