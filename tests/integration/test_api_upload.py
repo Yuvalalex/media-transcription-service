@@ -36,7 +36,8 @@ def test_202_then_completed(client: TestClient, tmp_path: Path) -> None:
     assert response.status_code == 202
     job = response.json()
     assert response.headers["location"] == f"{URL}/{job['id']}"
-    assert job["status"] == "queued"
+    # An idle worker can pick the job up before the 202 body is read back.
+    assert job["status"] in ("queued", "processing")
     done = wait_status(client, job["id"], JobStatus.COMPLETED)
     assert done["transcript"]["text"].startswith("Segment 1.")
     assert done["progress"] == 1.0

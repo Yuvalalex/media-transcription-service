@@ -54,8 +54,9 @@ def clip(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, str]:
 
 @pytest.fixture(scope="module")
 def engine() -> Engine:
-    # tiny only detects the language here, which keeps CI to one large download (the Hebrew model).
-    routing = build_engine(Settings(model_name="tiny", log_json=False))
+    # The general model only detects the language here. tiny gave this clip `he` at p=0.54 on M1
+    # and `ro` on CI runners; small gives `he` at p=0.99 for a ~0.5 GB download.
+    routing = build_engine(Settings(model_name="small", log_json=False))
     routing.load()
     return routing
 
