@@ -1,4 +1,4 @@
-"""`make test-long`: a 2-hour upload must not block `/health` (CLAUDE.md invariant, < 200 ms)."""
+"""`make test-long`: a 2-hour upload must not block `/health` (architecture invariant, < 200 ms)."""
 
 from __future__ import annotations
 

@@ -39,13 +39,15 @@ About 25 minutes on an M1. It needs Hugging Face access to download the audio an
 
 ## Results
 
-Apple M1 (8 cores), CPU only, run on 2026-12-15.
+Apple M1 (8 cores, 16 GB), CPU only, idle machine, run on 2026-12-15.
 
 | Language | Model | Clips | WER [95% CI] | CER | RTF | Load (s) |
 |----------|-------|-------|--------------|-----|-----|----------|
-| he | ivrit-ai/whisper-large-v3-turbo-ct2 | 40 | 20.3% [14.5%, 26.9%] | 8.4% | 1.32 | 3.9 |
-| he | large-v3-turbo | 40 | 32.3% [24.1%, 41.6%] | 12.9% | 1.36 | 5.2 |
-| en | large-v3-turbo | 40 | 4.8% [3.1%, 6.6%] | 2.7% | 1.04 | 5.4 |
+| he | ivrit-ai/whisper-large-v3-turbo-ct2 | 40 | 20.3% [14.5%, 26.9%] | 8.4% | 0.62 | 2.5 |
+| he | large-v3-turbo | 40 | 32.3% [24.1%, 41.6%] | 12.9% | 0.73 | 3.0 |
+| en | large-v3-turbo | 40 | 4.8% [3.1%, 6.6%] | 2.7% | 0.52 | 2.8 |
+
+An earlier run of the same command, taken while other jobs loaded the machine, gave the same WER and CER to the decimal but RTF 1.32 / 1.36 / 1.04. RTF depends on what else the CPU is doing; WER does not.
 
 ```mermaid
 xychart-beta
@@ -58,9 +60,9 @@ xychart-beta
 ## Reading
 
 - On Hebrew the ivrit-ai model cuts WER by about 12 points (20.3% vs 32.3%, about 37% relative) and CER from 12.9% to 8.4%. The two intervals overlap only between 24.1% and 26.9%. Clip by clip on the same 40 sentences, ivrit-ai has the lower WER on 28, the same on 6 and the higher on 6, so the gain is not carried by a few clips. This supports routing Hebrew to ivrit-ai.
-- Speed is the same for both Hebrew models (RTF 1.32 vs 1.36), as expected from one architecture. Both are slower than real time on this CPU (RTF above 1).
+- Speed is about the same for both Hebrew models (RTF 0.62 vs 0.73), as expected from one architecture. All three runs are faster than real time on this CPU.
 - English WER is in the low single digits (4.8%), as expected for this model on read speech. No published figure is quoted here because none was checked.
-- RTF differs between languages (1.04 for English, about 1.3 for Hebrew) in a single run each, so do not read it as a property of the language.
+- RTF on these clips (5 to 20 s each) overstates the cost of long files: Whisper decodes in 30 s windows, so a short clip pays for a whole window. On a real 12-minute Hebrew voice note uploaded through the service, three runs gave RTF 0.29 to 0.42 (3.5 to 5 minutes).
 
 ## Limitations
 
@@ -69,4 +71,5 @@ xychart-beta
 - **Rule-based Hebrew normalizer.** It has no number normalization (digits against words; `M16` against `M 16` split differently), no spelling-variant handling (ktiv male against haser), and English words written in Hebrew letters are errors when the model transliterates them (for example SWAPO written as `סוואפ`).
 - **References that do not match the audio order.** In some clips the speaker reads the clauses in a different order than the reference. Two clips score WER above 100% for both models: id 1830 (ivrit-ai 1.07, general 1.00) and id 1736 (ivrit-ai 1.00, general 1.10). In 1830 the model output starts with the last clause. Those clips are counted, not removed; they hit both models alike.
 - **Training-data contamination is unknown.** The ivrit-ai model card lists crowd-transcribe-v5, crowd-recital-whisper-training and knesset-plenums-whisper-training, and FLEURS is not among them. OpenAI does not publish Whisper's training set.
-- **Speed is a single run.** One M1, CPU int8, no repeats, with another idle container running. The MPS/GPU path was not measured.
+- **Speed is one machine.** One M1, CPU int8. RTF moves by about 10% between repeated runs of the same setting on an idle machine, and doubles under load.
+- **Quiet speech after loud speech is dropped.** On the real voice note, a few very quiet words (-51 to -66 dBFS) that follow loud speech are missing from the transcript. A sweep of the VAD parameters did not bring them back, and loudness levelling made other words worse ([ADR 0019](adr/0019-live-segments-over-sse.md) amendment).

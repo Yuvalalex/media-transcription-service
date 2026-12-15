@@ -82,7 +82,7 @@ GPU hosts: `docker compose -f docker-compose.yml -f docker-compose.gpu.yml up --
 
 ```bash
 # Upload. language (ISO code such as en, he) and hotwords (names and terms, max 500 chars) are optional.
-curl -s -F file=@meeting.mp3 -F language=he -F "hotwords=Kubernetes, Yuval" \
+curl -s -F file=@meeting.mp3 -F language=he -F "hotwords=Kubernetes, Grafana" \
   http://localhost:8000/api/v1/transcriptions
 # -> 202 {"id": "...", "status": "queued", "queue_position": 1, "links": {...}}   + Location header
 
@@ -260,13 +260,13 @@ Two numbers appear below. **WER** (word error rate) is the share of words the mo
 
 ### Accuracy (FLEURS, WER/CER)
 
-`make benchmark-wer N=40`: 40 FLEURS test clips per language, language forced, Apple M1 CPU, int8, beam 5.
+`make benchmark-wer N=40`: 40 FLEURS test clips per language, language forced, Apple M1 CPU (idle), int8, beam 5.
 
 | Language | Model | Clips | WER [95% CI] | CER | RTF | Load (s) |
 |----------|-------|-------|--------------|-----|-----|----------|
-| he | ivrit-ai/whisper-large-v3-turbo-ct2 | 40 | 20.3% [14.5%, 26.9%] | 8.4% | 1.32 | 3.9 |
-| he | large-v3-turbo | 40 | 32.3% [24.1%, 41.6%] | 12.9% | 1.36 | 5.2 |
-| en | large-v3-turbo | 40 | 4.8% [3.1%, 6.6%] | 2.7% | 1.04 | 5.4 |
+| he | ivrit-ai/whisper-large-v3-turbo-ct2 | 40 | 20.3% [14.5%, 26.9%] | 8.4% | 0.62 | 2.5 |
+| he | large-v3-turbo | 40 | 32.3% [24.1%, 41.6%] | 12.9% | 0.73 | 3.0 |
+| en | large-v3-turbo | 40 | 4.8% [3.1%, 6.6%] | 2.7% | 0.52 | 2.8 |
 
 ```mermaid
 xychart-beta
@@ -278,15 +278,27 @@ xychart-beta
 
 The ivrit-ai model cuts Hebrew WER by about 12 points (about 37% relative) at the same speed, which is why Hebrew is routed to it. English is in the low single digits. 40 clips of read speech is a ranking, not a prediction for real uploads; method and limitations are in [docs/benchmarks.md](docs/benchmarks.md).
 
-### Speed smoke check (jfk.flac)
+### Speed
 
-Measured with `make benchmark` on `tests/data/jfk.flac` (11 s of English), Apple M-series CPU, int8, `scripts/benchmark.py` (no server). RTF is processing time divided by audio duration (lower is faster); "incl. load" adds the model load. WER is against the known JFK text.
+The FLEURS clips are 5 to 20 s long, and Whisper decodes in 30 s windows, so their RTF overstates the cost of real uploads. On long Hebrew audio (ivrit-ai turbo, Apple M1 CPU, idle):
 
-| Model | Load (s) | RTF (warm) | RTF (incl. load) | WER |
-|-------|----------|------------|------------------|-----|
-| tiny | 1.0 | 0.16 | 0.25 | 0.0% |
+| Input | Length | RTF | Wall time |
+|-------|--------|-----|-----------|
+| FLEURS Hebrew clips joined into one file | 6.6 min | 0.16 | 65 s |
+| A real voice note, engine only | 12.2 min | 0.22 | 2.7 min |
+| The same voice note uploaded through the service (3 runs) | 12.2 min | 0.29 to 0.42 | 3.5 to 5 min |
 
-large-v3-turbo int8 measured earlier on the same machine: RTF about 0.96 on jfk including cold start. One 11-second clip is a smoke check, not a benchmark: the tiny RTF ranged from 0.04 to 0.17 over four runs, and is dominated by fixed costs at this length. Run `make benchmark MODELS=tiny,small,large-v3-turbo` for the other rows.
+Settings measured on the same machine and rejected:
+
+| Setting | Result | Kept |
+|---------|--------|------|
+| `BATCH_SIZE=8` or `16` ([ADR 0014](docs/adr/0014-decoding-profile.md)) | 1.07x to 1.3x faster, but WER about 3 points worse on the 6.6-minute file | Sequential decoding |
+| `CPU_THREADS=6` or `8` | No consistent gain over the default; 8 was slower | Default |
+| ivrit-ai `whisper-large-v3` (not turbo) | WER 25.4% against 21.5% on the same 10 Hebrew clips, and 4.5x slower | Turbo |
+| Apple GPU (`device="mps"`, experimental in CTranslate2 4.9.3) | Failed on every Hebrew clip | CPU |
+| VAD silence and threshold sweep | No change to the quiet words that are dropped (see [limitations](docs/benchmarks.md#limitations)) | Defaults |
+
+`make benchmark` keeps a quick smoke check on `tests/data/jfk.flac` (11 s of English): `MODELS=tiny,small,large-v3-turbo`.
 
 ## Trade-offs and assumptions
 
@@ -295,16 +307,20 @@ Every shortcut in the code carries a `# TRADE-OFF:` comment. This table is gener
 <!-- tradeoffs:begin -->
 | File | Trade-off |
 |------|-----------|
-| `app/api/routes.py:23` | no authentication, every client sees every job (ADR 0010); production would add an auth layer and per-owner jobs (upgrade when the service leaves a trusted network). |
-| `app/api/routes.py:96` | Starlette spools the multipart body to a temp file (TMPDIR=/data/tmp in the image) before this runs, so the rate limit is checked after the body arrives. Production would rate-limit at the proxy and stream uploads straight to object storage. |
-| `app/api/routes.py:107` | the UI polls and `segments_from` trims the payload; production would push segments with server-sent events (upgrade when many viewers watch long jobs). |
+| `app/api/routes.py:24` | no authentication, every client sees every job (ADR 0010); production would add an auth layer and per-owner jobs (upgrade when the service leaves a trusted network). |
+| `app/api/routes.py:98` | Starlette spools the multipart body to a temp file (TMPDIR=/data/tmp in the image) before this runs, so the rate limit is checked after the body arrives. Production would rate-limit at the proxy and stream uploads straight to object storage. |
+| `app/api/routes.py:120` | one open connection per viewer, fanned out in this process only (ADR 0019); production would publish job changes through a broker so any worker process can serve them (upgrade when the service runs more than one process). |
 | `app/engines/__init__.py:18` | counts every cached model, not just the one downloading, and gives no total; production would ask the hub for the file sizes (upgrade when a real percentage is needed). |
 | `app/engines/faster_whisper_engine.py:106` | a thread cannot be killed, so stop waits for the current segment; production would run the model in a killable subprocess (upgrade when segments take tens of seconds). |
 | `app/engines/faster_whisper_engine.py:142` | the whole file is held in memory as float32 (~460 MB per 2 h job, per running worker); production would stream chunks to the model (upgrade when files exceed 2 h or several workers share a small host). |
-| `app/services/jobs.py:277` | the cache is shared by all clients (ADR 0016); production would scope the key by owner (upgrade when accounts exist). |
-| `app/services/jobs.py:442` | the whole partial transcript is rewritten on each write, so the interval grows with the segment count; production would append only new segments (upgrade when transcripts exceed a few thousand segments). |
-| `app/services/media.py:70` | cancel and shutdown wait for ffmpeg to finish (14.6 s for a 2-hour file on M1); production would run it with Popen and kill it on stop (upgrade when conversion takes more than ~15 s). |
+| `app/services/jobs.py:331` | the cache is shared by all clients (ADR 0016); production would scope the key by owner (upgrade when accounts exist). |
+| `app/services/jobs.py:516` | the whole partial transcript is rewritten on each write, so the interval grows with the segment count; production would append only new segments (upgrade when transcripts exceed a few thousand segments). |
+| `app/services/media.py:74` | cancel and shutdown wait for ffmpeg to finish (14.6 s for a 2-hour file on M1); production would run it with Popen and kill it on stop (upgrade when conversion takes more than ~15 s). |
 | `app/services/rate_limit.py:12` | in-process memory, keyed by the connection's peer IP. Production would keep the window in Redis (shared across replicas) and read the client IP from a trusted proxy header. |
+| `app/static/app.js:564` | the recording is held in memory until Stop and capped at 30 minutes; production would stream chunks to the server (upgrade when long dictation is a real use). |
+| `app/static/app.js:638` | the dictionary lives in this browser's localStorage (no accounts, ADR 0010); production would keep it per user on the server (upgrade when accounts exist). |
+| `app/static/app.js:700` | history lives in this browser's localStorage because there are no accounts (ADR 0010: the job id is the key), and each entry's status costs a full GET of the job; production would keep history per user on the server with a status-only list endpoint (upgrade when accounts exist). |
+| `app/static/app.js:1014` | one DOM node per segment, gaps between segments are not drawn; production would draw a canvas with time-proportional buckets (upgrade when 2-hour files make the strip slow). |
 | `Dockerfile:36` | one uvicorn worker on purpose (ADR 0001): the model, queue and rate limiter live in process memory. Production would scale with a shared queue and separate workers. |
 <!-- tradeoffs:end -->
 

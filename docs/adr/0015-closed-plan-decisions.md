@@ -1,6 +1,6 @@
 # 0015. Plan decisions closed at approval
 
-Status: Accepted (2026-12-15). Yuval approved the plan with its recommendations ("build it"). This ADR records the items that were still open in [the ADR index](README.md).
+Status: Accepted (2026-12-15). The plan was approved with its recommendations. This ADR records the items that were still open in [the ADR index](README.md).
 
 ## Decision
 | Plan item | Decision |
@@ -11,7 +11,7 @@ Status: Accepted (2026-12-15). Yuval approved the plan with its recommendations 
 | 14. Hebrew benchmark set | 20 utterances from FLEURS `he_il` test; English from LJSpeech/jfk. |
 | 15. Repo licence | MIT. |
 | Ideas: synced player, live text, term dictionary (`hotwords`), confidence flags, content cache, JSON export | Built (stage 5; engine parts in stage 2). |
-| Ideas: Hebrew+English in one sentence | Dropped by Yuval. |
+| Ideas: Hebrew+English in one sentence | Dropped. |
 | Ideas: transcript search, microphone recording, hallucination guard | Only if time is left. |
 | Ideas: subtitle lint, webhook | README only. |
 
