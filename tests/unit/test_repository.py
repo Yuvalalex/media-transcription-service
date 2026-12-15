@@ -142,9 +142,10 @@ def test_list_expired_and_delete(repo: JobRepository) -> None:
     repo.insert(_job("new"))
 
     assert repo.list_expired(T0 + timedelta(seconds=1)) == ["old"]
-    assert repo.delete("old") is True
+    first, second = repo.delete("old"), repo.delete("old")
+    assert first is True
+    assert second is False
     assert repo.get("old") is None
-    assert repo.delete("old") is False
 
 
 def test_find_completed_by_content_hash(repo: JobRepository) -> None:

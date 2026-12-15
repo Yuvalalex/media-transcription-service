@@ -102,7 +102,8 @@ def test_delete(client: TestClient, tmp_path: Path) -> None:
     job_id = _create(client, tmp_path)
     wait_status(client, job_id, JobStatus.COMPLETED)
 
-    assert client.delete(f"{URL}/{job_id}").status_code == 204
+    deleted = client.delete(f"{URL}/{job_id}")
+    assert deleted.status_code == 204
     assert client.get(f"{URL}/{job_id}").status_code == 404
 
 
