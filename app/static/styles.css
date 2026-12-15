@@ -53,12 +53,14 @@ h2 { font-size: 1.05rem; font-weight: 650; }
 .mark { inline-size: 1.5rem; block-size: 1.5rem; color: var(--accent); }
 .topbar-end { display: flex; align-items: center; gap: .75rem; }
 #lang-label-short { display: none; }
+/* Phones: header buttons go icon-only (labels stay in aria-label); text labels push the bar past the screen. */
 @media (max-width: 600px) {
   .topbar-inner { padding-inline: 1rem; gap: .5rem; }
   .topbar-end { gap: .25rem; }
   #theme-label, #lang-label-long { display: none; }
   #lang-label-short { display: inline; }
-  .topbar-end button { padding: .4rem .5rem; }}
+  .topbar-end button { padding: .4rem .5rem; }
+}
 
 .chip {
   display: inline-flex;
