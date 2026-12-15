@@ -1,7 +1,7 @@
 """Benchmark the engine without the server: load time, RTF and WER per model.
 
 uv run python -m scripts.benchmark --models tiny,small          (jfk smoke check)
-uv run python -m scripts.benchmark fleurs --langs he_il,en_us --n 40
+uv run python -m scripts.benchmark fleurs --langs he_il,en_us --n 40 [--auto-context]
 
 Limits: jfk is one 11-second English clip, so its WER is a smoke check. FLEURS mode scores a
 seeded sample (default 40 clips, one per sentence) of the FLEURS test split (CC-BY-4.0, read
@@ -102,8 +102,12 @@ def run_fleurs(
     clips: list[tuple[str, Path, str]],
     norm: Callable[[str], str],
     seed: int,
+    *,
+    auto_context: bool,
 ) -> dict[str, Any]:
-    settings = Settings(model_name=model, hebrew_model_name="", log_json=False)
+    settings = Settings(
+        model_name=model, hebrew_model_name="", log_json=False, auto_context=auto_context
+    )
     media = Media()
     engine = build_engine(settings)
     started = time.perf_counter()
@@ -140,6 +144,7 @@ def run_fleurs(
     return {
         "language": language,
         "model": model,
+        "auto_context": auto_context,
         "clips": len(rows),
         "wer": jiwer.wer(refs, hyps),
         "wer_ci95": [low, high],
@@ -169,7 +174,11 @@ def fleurs_main(args: argparse.Namespace) -> int:
             language, norm = FLEURS[lang]
             clips = _fetch_clips(lang, args.n, args.seed, Path(tmp) / lang)
             for model in (m.strip() for m in models[lang].split(",") if m.strip()):
-                runs.append(run_fleurs(model, language, clips, norm, args.seed))
+                runs.append(
+                    run_fleurs(
+                        model, language, clips, norm, args.seed, auto_context=args.auto_context
+                    )
+                )
     print("| Language | Model | Clips | WER [95% CI] | CER | RTF | Load s |")
     print("|----------|-------|-------|--------------|-----|-----|--------|")
     for r in runs:
@@ -183,6 +192,7 @@ def fleurs_main(args: argparse.Namespace) -> int:
         "cpu_count": os.cpu_count(),
         "compute_type": settings.compute_type,
         "beam_size": settings.beam_size,
+        "auto_context": args.auto_context,
         "faster_whisper": version("faster-whisper"),
         "n": args.n,
         "seed": args.seed,
@@ -203,6 +213,7 @@ def main() -> int:
     parser.add_argument("--en-models", default="large-v3-turbo")
     parser.add_argument("--n", type=int, default=40, help="fleurs: clips per language")
     parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--auto-context", action="store_true", help="fleurs: AUTO_CONTEXT on (A/B)")
     parser.add_argument("--out", default="docs/benchmarks/fleurs.json")
     args = parser.parse_args()
     configure_logging("WARNING", json=False)

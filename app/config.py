@@ -39,6 +39,8 @@ class Settings(BaseSettings):
     beam_size: int = Field(default=5, ge=1, le=10)
     # ADR 0014: 0 = sequential "quality" decoding; >0 = BatchedInferencePipeline.
     batch_size: int = Field(default=0, ge=0, le=64)
+    # ADR 0020: draft the first minute and feed its names to the real pass as hotwords.
+    auto_context: bool = False
 
     # Limits
     max_upload_mb: int = Field(default=500, ge=1)

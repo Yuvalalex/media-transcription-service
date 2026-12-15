@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 import wave
 from pathlib import Path
 from typing import Any
@@ -9,6 +10,7 @@ from typing import Any
 import numpy as np
 from faster_whisper import BatchedInferencePipeline, WhisperModel
 
+from app.domain.context import extract_terms
 from app.domain.models import Segment, Transcript, Word
 from app.domain.quality import flag_segment
 from app.engines.base import OnSegment, ShouldStop, TranscriptionStopped
@@ -18,6 +20,10 @@ log = get_logger("app.engines.faster_whisper")
 
 DETECTION_SECONDS = 120  # read this much audio; VAD keeps the speech, Whisper looks at 30 s of it
 SAMPLE_RATE = 16000
+AUTO_CONTEXT_SECONDS = 60  # head of the audio the AUTO_CONTEXT draft listens to (ADR 0020)
+# faster-whisper keeps at most max_length // 2 - 1 = 223 prompt tokens of hotwords and cuts the
+# rest silently; Latin terms cost at most ~1 token per 2 chars, so 300 chars always fit.
+AUTO_CONTEXT_MAX_CHARS = 300
 CHUNK_FRAMES = 1_000_000  # WAV read size: bounds the int16 temporaries to 2 MB
 
 
@@ -32,7 +38,9 @@ class FasterWhisperEngine:
         num_workers: int = 1,
         beam_size: int = 5,
         batch_size: int = 0,
+        auto_context: bool = False,
     ) -> None:
+        self.auto_context = auto_context
         self.model_name = model_name
         self.device = device
         self.compute_type = compute_type
@@ -81,6 +89,13 @@ class FasterWhisperEngine:
         *,
         hotwords: str | None = None,
     ) -> Transcript:
+        # We pass samples, not a path: faster-whisper's own decoder (PyAV) is bypassed because
+        # ffmpeg already produced normalized audio, and PyAV >= 17 breaks faster-whisper 1.2.1.
+        samples = _read_wav(audio)
+        if self.auto_context and not hotwords:  # the user's own hotwords always win
+            hotwords = self._auto_context(samples, language)
+            if should_stop():
+                raise TranscriptionStopped
         options: dict[str, Any] = {
             "language": language,
             "beam_size": self.beam_size,
@@ -92,9 +107,7 @@ class FasterWhisperEngine:
         }
         if self.batch_size:
             options["batch_size"] = self.batch_size
-        # We pass samples, not a path: faster-whisper's own decoder (PyAV) is bypassed because
-        # ffmpeg already produced normalized audio, and PyAV >= 17 breaks faster-whisper 1.2.1.
-        raw_segments, info = self._pipeline.transcribe(_read_wav(audio), **options)
+        raw_segments, info = self._pipeline.transcribe(samples, **options)
 
         segments: list[Segment] = []
         for raw in raw_segments:  # lazy generator: decoding happens as we iterate
@@ -116,6 +129,32 @@ class FasterWhisperEngine:
             routed_by="requested" if language else "detected",
             segments=segments,
         )
+
+    def _auto_context(self, samples: Any, language: str | None) -> str | None:
+        """Hotwords from a quick beam-1 draft of the first AUTO_CONTEXT_SECONDS (ADR 0020)."""
+        # TRADE-OFF: the first 60 s are decoded twice; production would reuse the draft or run a
+        # dedicated keyword model (upgrade when the measured added time matters).
+        started = time.perf_counter()
+        raw_segments, _ = self._model.transcribe(
+            samples[: AUTO_CONTEXT_SECONDS * SAMPLE_RATE],
+            language=language,
+            beam_size=1,
+            vad_filter=True,
+            condition_on_previous_text=False,
+            word_timestamps=False,
+            hotwords=None,
+        )
+        terms = extract_terms(" ".join(raw.text.strip() for raw in raw_segments))
+        while terms and len(", ".join(terms)) > AUTO_CONTEXT_MAX_CHARS:
+            terms.pop()
+        log.info(
+            "engine.auto_context",
+            model=self.model_name,
+            terms_count=len(terms),
+            terms=terms,
+            draft_sec=round(time.perf_counter() - started, 2),
+        )
+        return ", ".join(terms) or None
 
 
 def _to_segment(index: int, raw: Any) -> Segment:

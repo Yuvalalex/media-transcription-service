@@ -327,7 +327,7 @@ class JobService:
     # ---- internals --------------------------------------------------------------------------
 
     def _content_key(self, new: NewJob) -> str:
-        """Same bytes + same models + same language + same hotwords = same transcript."""
+        """Same bytes, models, language, hotwords, decoding settings = same transcript."""
         # TRADE-OFF: the cache is shared by all clients (ADR 0016); production would scope the
         # key by owner (upgrade when accounts exist).
         parts = [
@@ -337,6 +337,7 @@ class JobService:
             new.hotwords or "",
             str(self.settings.beam_size),
             str(self.settings.batch_size),
+            str(self.settings.auto_context),
             AUDIO_PIPELINE,
         ]
         return hashlib.sha256("\x1f".join(parts).encode()).hexdigest()

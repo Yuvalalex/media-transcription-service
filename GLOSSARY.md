@@ -30,9 +30,11 @@ The domain language of this service. Use these words in code, tests, logs and do
 
 **Segment flag**: a review hint on a segment, never a deletion (ADR 0014): `possible_hallucination` or `low_confidence`. _Avoid_: error, warning.
 
-**Content cache**: reuse of a completed job's transcript when a new upload has the same `content_key` (file sha256 + model names + language + hotwords + beam size + batch size + audio pipeline, ADR 0016). The new job is inserted already `completed` with `cached_from` set to the source job; the engine does not run. _Avoid_: dedup, memoization.
+**Content cache**: reuse of a completed job's transcript when a new upload has the same `content_key` (file sha256 + model names + language + hotwords + beam size + batch size + auto context + audio pipeline, ADR 0016). The new job is inserted already `completed` with `cached_from` set to the source job; the engine does not run. _Avoid_: dedup, memoization.
 
 **Hotwords**: names and terms the user supplies at upload to bias recognition (faster-whisper `hotwords`). Shown in the UI as "names and terms". _Avoid_: vocabulary, glossary.
+
+**Auto context**: the optional `AUTO_CONTEXT` step (ADR 0020): when an upload has no hotwords, the engine quickly drafts the first 60 s, extracts names and terms from the draft (`domain/context.py`), and uses them as hotwords for the real pass. User hotwords always win. Off by default.
 
 **Model**: the Whisper weights an engine loads, named by `MODEL_NAME` (a faster-whisper alias or an HF repo, for example `ivrit-ai/whisper-large-v3-turbo-ct2`).
 

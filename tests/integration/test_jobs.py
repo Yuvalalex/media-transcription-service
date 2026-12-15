@@ -377,6 +377,7 @@ async def test_different_hotwords_miss_the_cache(make_service, tone) -> None:  #
         pytest.param({"engine": FakeEngine("other")}, {}, id="model_names"),
         pytest.param({"beam_size": 7}, {}, id="beam_size"),
         pytest.param({"batch_size": 7}, {}, id="batch_size"),
+        pytest.param({"auto_context": True}, {}, id="auto_context"),
     ],
 )
 async def test_changed_cache_key_field_misses_the_cache(  # type: ignore[no-untyped-def]

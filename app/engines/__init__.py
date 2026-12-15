@@ -42,6 +42,7 @@ def build_engine(settings: Settings) -> Engine:
             num_workers=settings.worker_concurrency,
             beam_size=settings.beam_size,
             batch_size=settings.batch_size,
+            auto_context=settings.auto_context,
         )
 
     hebrew = whisper(settings.hebrew_model_name) if settings.hebrew_model_name else None

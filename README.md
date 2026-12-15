@@ -119,6 +119,7 @@ Environment variables (or `.env`); `app/config.py` is the source of truth, `.env
 | `DEFAULT_LANGUAGE` | empty | Language assumed when an upload names none. Empty = the model detects it |
 | `BEAM_SIZE` | `5` | How many candidate sentences the model keeps while decoding (1-10). Higher is slightly more accurate and slower |
 | `BATCH_SIZE` | `0` | 0 = one chunk of audio at a time with all safety checks. Above 0 = several chunks at once: faster, but some anti-hallucination checks are skipped ([ADR 0014](docs/adr/0014-decoding-profile.md)) |
+| `AUTO_CONTEXT` | `false` | `true` = when an upload has no names and terms, quickly decode its first minute and use the names and acronyms found as hotwords. Adds up to about a minute of extra decoding per job ([ADR 0020](docs/adr/0020-auto-context.md)) |
 | `MAX_UPLOAD_MB` | `500` | Largest accepted upload. Enforced while the bytes arrive, so a huge file is cut off early |
 | `MAX_DURATION_SEC` | `7200` | Longest accepted recording (2 hours) |
 | `MAX_QUEUE_SIZE` | `20` | How many jobs may wait; one more gets 503 `queue_full` |
