@@ -51,9 +51,20 @@ class Segment(BaseModel):
     compression_ratio: float = 1.0
     words: list[Word] = Field(default_factory=list)
     flags: list[SegmentFlag] = Field(default_factory=list)
+    model: str | None = None  # the model that produced this text (ADR 0020)
 
 
 RoutedBy = Literal["detected", "requested"]
+
+
+class TranscriptMetrics(BaseModel):
+    """How a transcript was produced (ADR 0020). Defaults keep older stored JSON loadable."""
+
+    windows: int = 0
+    escalated: int = 0
+    breaker_open: bool = False
+    models: dict[str, int] = Field(default_factory=dict)  # segments per model
+    first_segment_sec: float | None = None
 
 
 class Transcript(BaseModel):
@@ -65,6 +76,7 @@ class Transcript(BaseModel):
     model: str
     routed_by: RoutedBy
     segments: list[Segment] = Field(default_factory=list)
+    metrics: TranscriptMetrics | None = None
 
     @computed_field  # type: ignore[prop-decorator]
     @property

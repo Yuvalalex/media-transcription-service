@@ -122,3 +122,16 @@ def test_no_console_errors_during_a_full_run(
     page.get_by_label("Follow playback").uncheck()
 
     assert console_errors == []
+
+
+def test_a_finished_job_shows_one_speed_line_and_the_model_of_each_segment(
+    page: Page, tmp_path: Path
+) -> None:
+    # Fresh bytes: a cache hit ran no model, so it shows no speed line.
+    transcribe(page, tone(tmp_path / "speed.wav", seconds=5))
+
+    expect(page.locator("#job-status")).to_have_text("Done")
+    expect(page.locator("#speed")).to_contain_text("real time")
+    expect(page.locator("#speed")).to_contain_text("first words in")
+    expect(page.locator("#speed")).to_contain_text("models: fake")
+    expect(page.locator("#segments .segment").first).to_have_attribute("title", "Model: fake")

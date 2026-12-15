@@ -12,6 +12,7 @@ import hashlib
 import threading
 import time
 import uuid
+from collections import Counter
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -20,7 +21,7 @@ from typing import Literal
 from pydantic import BaseModel
 
 from app.config import Settings
-from app.domain.models import Job, JobStatus, Segment
+from app.domain.models import Job, JobStatus, Segment, Transcript, TranscriptMetrics
 from app.engines import hub_cache_size_mb
 from app.engines.base import Engine, TranscriptionStopped
 from app.engines.routing import RoutingEngine
@@ -283,6 +284,10 @@ class JobService:
             new.hotwords or "",
             str(self.settings.beam_size),
             str(self.settings.batch_size),
+            # ADR 0020: these change which window a model sees or whether the strong one runs.
+            str(self.settings.escalate_below),
+            str(self.settings.window_sec),
+            str(self.settings.first_window_sec),
         ]
         return hashlib.sha256("\x1f".join(parts).encode()).hexdigest()
 
@@ -363,7 +368,7 @@ class JobService:
         wav = self.files.work_path(job_id)
         media = self.files.media_path(job_id, Path(job.stored_name).suffix)
         tracker = _ProgressTracker(self.repo, self.clock, job_id, job.duration_sec)
-        began = time.perf_counter()
+        began = tracker.began
         try:
             await asyncio.to_thread(self.media.to_wav16k_mono, media, wav, job.duration_sec)
             transcript = await asyncio.to_thread(
@@ -383,6 +388,7 @@ class JobService:
             await self._fail(job_id, "internal_error", "Transcription failed unexpectedly.")
         else:
             elapsed = time.perf_counter() - began
+            transcript = _with_metrics(transcript, tracker.first_segment_sec)
             await asyncio.to_thread(self.repo.complete, job_id, transcript,
                                     finished_at=self.now(), processing_sec=elapsed,
                                     cacheable=not self._degraded)  # fmt: skip
@@ -397,6 +403,8 @@ class JobService:
                 routed_by=transcript.routed_by,
                 device=self.settings.device,
                 segments=len(transcript.segments),
+                first_segment_sec=tracker.first_segment_sec,
+                escalated=(transcript.metrics or TranscriptMetrics()).escalated,
             )
         finally:
             self._stop_events.pop(job_id, None)
@@ -425,6 +433,16 @@ class JobService:
             await asyncio.sleep(CLEANUP_INTERVAL_SEC)
 
 
+def _with_metrics(transcript: Transcript, first_segment_sec: float | None) -> Transcript:
+    """Add the first-words time; engines without metrics (one model, one call) get counts here."""
+    metrics = transcript.metrics or TranscriptMetrics(
+        models=dict(Counter(s.model for s in transcript.segments if s.model))
+    )
+    return transcript.model_copy(
+        update={"metrics": metrics.model_copy(update={"first_segment_sec": first_segment_sec})}
+    )
+
+
 class _ProgressTracker:
     """Runs in the engine thread: collects segments, writes progress at most once per second."""
 
@@ -434,9 +452,13 @@ class _ProgressTracker:
         self.job_id = job_id
         self.duration = duration
         self.segments: list[Segment] = []
+        self.began = time.perf_counter()
+        self.first_segment_sec: float | None = None
         self._last_write = float("-inf")
 
     def on_segment(self, segment: Segment) -> None:
+        if self.first_segment_sec is None:
+            self.first_segment_sec = round(time.perf_counter() - self.began, 3)
         self.segments.append(segment)
         now = self.clock.monotonic()
         # TRADE-OFF: the whole partial transcript is rewritten on each write, so the interval

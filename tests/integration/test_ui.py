@@ -52,3 +52,12 @@ def test_ui_script_never_writes_html_from_data() -> None:
 
     for sink in ("innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval("):
         assert sink not in script, sink
+
+
+def test_speed_line_has_a_slot_and_strings_in_both_languages() -> None:
+    script = (STATIC / "app.js").read_text()
+    html = (STATIC / "index.html").read_text()
+
+    assert 'id="speed"' in html
+    for key in ("speed.done", "speed.rtf", "speed.first", "speed.models", "seg.model"):
+        assert script.count(f'"{key}":') == 2, key  # English and Hebrew

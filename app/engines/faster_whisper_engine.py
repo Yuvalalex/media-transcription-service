@@ -1,4 +1,8 @@
-"""faster-whisper (CTranslate2) adapter of the Engine contract (ADR 0002, 0014)."""
+"""faster-whisper (CTranslate2) adapter: the `Engine` contract (ADR 0002, 0014) and the
+`WindowModel` contract the window pool drives (ADR 0020).
+
+`transcribe` (whole file, one sequential call) stays for direct callers such as the e2e tests;
+the service itself goes through `WindowPoolEngine`, which ignores `BATCH_SIZE`."""
 
 from __future__ import annotations
 
@@ -8,10 +12,11 @@ from typing import Any
 
 import numpy as np
 from faster_whisper import BatchedInferencePipeline, WhisperModel
+from faster_whisper.vad import VadOptions, get_speech_timestamps
 
 from app.domain.models import Segment, Transcript, Word
 from app.domain.quality import flag_segment
-from app.engines.base import OnSegment, ShouldStop, TranscriptionStopped
+from app.engines.base import OnSegment, Samples, ShouldStop, TranscriptionStopped
 from app.logging import get_logger
 
 log = get_logger("app.engines.faster_whisper")
@@ -72,6 +77,35 @@ class FasterWhisperEngine:
         language, probability, _ = self._model.detect_language(audio=samples, vad_filter=True)
         return str(language), float(probability)
 
+    def read_audio(self, audio: Path) -> Samples:
+        return _read_wav(audio)
+
+    def find_speech(self, samples: Samples) -> list[tuple[float, float]]:
+        spans = get_speech_timestamps(samples, VadOptions(min_silence_duration_ms=500))
+        return [(span["start"] / SAMPLE_RATE, span["end"] / SAMPLE_RATE) for span in spans]
+
+    def transcribe_window(
+        self, samples: Samples, offset: float, language: str | None, hotwords: str | None
+    ) -> tuple[list[Segment], str, float]:
+        # Windows are already cut at silences, so VAD is off. Whisper numbers time from the
+        # window start; `offset` puts it back on the file's timeline.
+        raw_segments, info = self._model.transcribe(
+            samples,
+            language=language,
+            beam_size=self.beam_size,
+            vad_filter=False,
+            condition_on_previous_text=False,
+            word_timestamps=True,
+            hotwords=hotwords or None,
+        )
+        segments: list[Segment] = []
+        for raw in raw_segments:  # lazy generator: decoding happens as we iterate
+            if raw.text.strip():
+                segments.append(
+                    flag_segment(_to_segment(len(segments), raw, offset, self.model_name))
+                )
+        return segments, str(info.language), float(info.language_probability)
+
     def transcribe(
         self,
         audio: Path,
@@ -100,7 +134,7 @@ class FasterWhisperEngine:
         for raw in raw_segments:  # lazy generator: decoding happens as we iterate
             text = raw.text.strip()
             if text:
-                segment = flag_segment(_to_segment(len(segments), raw))
+                segment = flag_segment(_to_segment(len(segments), raw, model=self.model_name))
                 segments.append(segment)
                 on_segment(segment)
             # TRADE-OFF: a thread cannot be killed, so stop waits for the current segment;
@@ -118,11 +152,11 @@ class FasterWhisperEngine:
         )
 
 
-def _to_segment(index: int, raw: Any) -> Segment:
+def _to_segment(index: int, raw: Any, offset: float = 0.0, model: str | None = None) -> Segment:
     return Segment(
         id=index,
-        start=round(float(raw.start), 3),
-        end=round(float(raw.end), 3),
+        start=round(float(raw.start) + offset, 3),
+        end=round(float(raw.end) + offset, 3),
         text=raw.text.strip(),
         avg_logprob=float(raw.avg_logprob),
         no_speech_prob=float(raw.no_speech_prob),
@@ -130,12 +164,13 @@ def _to_segment(index: int, raw: Any) -> Segment:
         words=[
             Word(
                 word=w.word,
-                start=round(float(w.start), 3),
-                end=round(float(w.end), 3),
+                start=round(float(w.start) + offset, 3),
+                end=round(float(w.end) + offset, 3),
                 probability=round(float(w.probability), 4),
             )
             for w in (raw.words or [])
         ],
+        model=model,
     )
 
 

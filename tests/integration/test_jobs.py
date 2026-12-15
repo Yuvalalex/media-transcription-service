@@ -14,6 +14,7 @@ from structlog.testing import capture_logs
 from app.config import Settings
 from app.domain.models import Job, JobStatus, Segment
 from app.engines.fake import FakeEngine
+from app.engines.pool import Breaker, WindowPoolEngine
 from app.engines.routing import RoutingEngine
 from app.errors import Conflict, ModelUnavailable, NotFound, QueueFull
 from app.logging import configure_logging
@@ -497,3 +498,25 @@ async def test_job_queued_while_model_fails_to_load_ends_model_unavailable(  # t
 
     assert failed.error_code == "model_unavailable"
     assert service.model_state == "failed"
+
+
+async def test_a_job_through_the_window_pool_streams_ordered_segments_with_metrics(  # type: ignore[no-untyped-def]
+    make_service, tone
+) -> None:
+    fast = FakeEngine("fast", segment_seconds=1.0)
+    pool = WindowPoolEngine(
+        fast, None, workers=2, first_window_sec=1.5, window_sec=1.5, escalate_below=0.6,
+        budget_sec=8.0, breaker=Breaker(300.0),
+    )  # fmt: skip
+    service = await make_service(pool)
+
+    job = await submit(service, tone)
+    done = await wait_for(service, job.id, JobStatus.COMPLETED)
+
+    assert done.transcript is not None
+    assert [s.id for s in done.transcript.segments] == list(range(len(done.transcript.segments)))
+    metrics = done.transcript.metrics
+    assert metrics is not None
+    assert metrics.windows >= 2
+    assert metrics.first_segment_sec is not None
+    assert service.model_pair == ("fast", None)

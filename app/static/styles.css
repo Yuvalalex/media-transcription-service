@@ -281,6 +281,7 @@ main { padding: 1.5rem 1.25rem 4rem; }
 
 .meta { display: flex; flex-wrap: wrap; gap: 1.25rem 2rem; margin: 1rem 0 0; }
 .meta:empty { display: none; }
+.speed { margin: .5rem 0 0; font-variant-numeric: tabular-nums; }
 .stat { display: flex; flex-direction: column; }
 .stat dt { font-size: .875rem; color: var(--muted); }
 .stat dd { margin: 0; font-weight: 600; font-variant-numeric: tabular-nums; }

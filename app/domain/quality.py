@@ -11,6 +11,12 @@ LOG_PROB_THRESHOLD = -1.0
 WORD_PROBABILITY_THRESHOLD = 0.5
 
 
+def mean_word_probability(segments: list[Segment]) -> float:
+    """Mean over every word of every segment; 1.0 when there are no words (nothing to doubt)."""
+    probabilities = [w.probability for s in segments for w in s.words]
+    return sum(probabilities) / len(probabilities) if probabilities else 1.0
+
+
 def flag_segment(segment: Segment) -> Segment:
     flags: list[SegmentFlag] = []
     unsure = segment.avg_logprob < LOG_PROB_THRESHOLD

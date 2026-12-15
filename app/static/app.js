@@ -100,6 +100,11 @@ const STRINGS = {
     "meta.checkValue_other": "{n} unsure words",
     "meta.source": "Source",
     "meta.cache": "From cache",
+    "speed.done": "Done in {sec} s",
+    "speed.rtf": "{x}× real time",
+    "speed.first": "first words in {sec} s",
+    "speed.models": "models: {list}",
+    "seg.model": "Model: {model}",
     "routed.requested": "requested",
     "routed.detected": "detected",
     "seg.play": "Play from here",
@@ -203,6 +208,11 @@ const STRINGS = {
     "meta.checkValue_other": "{n} מילים לא בטוחות",
     "meta.source": "מקור",
     "meta.cache": "ממטמון",
+    "speed.done": "הסתיים תוך {sec} שנ׳",
+    "speed.rtf": "פי {x} ממהירות אמת",
+    "speed.first": "המילים הראשונות אחרי {sec} שנ׳",
+    "speed.models": "מודלים: {list}",
+    "seg.model": "מודל: {model}",
     "routed.requested": "לפי בקשה",
     "routed.detected": "זוהתה",
     "seg.play": "ניגון מכאן",
@@ -783,6 +793,29 @@ function renderMeta() {
   const nodes = stats.map(([label, value]) => stat(label, value));
   if (job.cached_from) nodes.push(stat(t("meta.source"), t("meta.cache"), "tag"));
   $("meta").replaceChildren(...nodes);
+  renderSpeed();
+}
+
+// One quiet line: how fast this run was. Not for cache hits (nothing ran) or old transcripts.
+function renderSpeed() {
+  const line = $("speed");
+  const metrics = job.transcript.metrics;
+  if (job.cached_from || !job.processing_sec) {
+    line.hidden = true;
+    return;
+  }
+  const parts = [t("speed.done", { sec: Math.round(job.processing_sec) })];
+  if (job.rtf) {
+    const x = 1 / job.rtf;
+    parts.push(t("speed.rtf", { x: x >= 10 ? Math.round(x) : x.toFixed(1) }));
+  }
+  if (metrics?.first_segment_sec != null) {
+    parts.push(t("speed.first", { sec: metrics.first_segment_sec.toFixed(1) }));
+  }
+  const used = Object.entries(metrics?.models ?? {});
+  if (used.length) parts.push(t("speed.models", { list: used.map(([m, n]) => `${m} ×${n}`).join(", ") }));
+  line.textContent = parts.join(" · ");
+  line.hidden = false;
 }
 
 function stat(label, value, className = "") {
@@ -924,6 +957,10 @@ function segmentItem(segment, fresh) {
     el("div", { className: "text", dir: "auto" }, ...nodes),
   );
   item.dataset.start = segment.start;
+  if (segment.model) {
+    item.dataset.model = segment.model;
+    item.title = t("seg.model", { model: segment.model });
+  }
   for (const flag of segment.flags) item.append(flagBadge(flag));
   const row = {
     item,
@@ -938,6 +975,9 @@ function segmentItem(segment, fresh) {
 // Titles and badge texts were built in the old UI language; rewrite them in place.
 function relabelSegments() {
   for (const node of $("segments").querySelectorAll(".time")) node.title = t("seg.play");
+  for (const node of $("segments").querySelectorAll(".segment[data-model]")) {
+    node.title = t("seg.model", { model: node.dataset.model });
+  }
   for (const node of $("segments").querySelectorAll(".word.low")) {
     node.title = t("seg.confidence", { percent: Math.round(Number(node.dataset.probability) * 100) });
   }

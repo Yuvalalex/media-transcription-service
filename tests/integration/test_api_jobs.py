@@ -169,3 +169,16 @@ def test_negative_segments_from_is_rejected(client: TestClient, tmp_path: Path) 
 
     assert response.status_code == 400
     assert response.json()["error"]["code"] == "invalid_request"
+
+
+def test_a_completed_job_reports_first_words_time_and_the_model_of_each_segment(
+    client: TestClient, tmp_path: Path
+) -> None:
+    job_id = _create(client, tmp_path)
+
+    body = wait_status(client, job_id, JobStatus.COMPLETED)
+
+    transcript = body["transcript"]
+    assert transcript["metrics"]["first_segment_sec"] > 0
+    assert transcript["metrics"]["models"] == {"fake": 3}
+    assert {segment["model"] for segment in transcript["segments"]} == {"fake"}

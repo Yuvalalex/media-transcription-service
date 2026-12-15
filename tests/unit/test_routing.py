@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
@@ -8,6 +9,7 @@ from app.config import Settings
 from app.engines import build_engine
 from app.engines.fake import FakeEngine
 from app.engines.faster_whisper_engine import FasterWhisperEngine
+from app.engines.pool import WindowPoolEngine
 from app.engines.routing import RoutingEngine
 
 AUDIO = Path("unused.wav")
@@ -106,9 +108,35 @@ def test_build_engine_routes_hebrew_only_when_a_hebrew_model_is_set() -> None:
     assert general_only.model_names == ["small"]
 
 
-def test_build_engine_gives_each_worker_its_own_model_slot() -> None:
-    engine = build_engine(Settings(hebrew_model_name="", worker_concurrency=3, cpu_threads=6))
+def test_build_engine_gives_each_window_and_job_its_own_model_slot() -> None:
+    settings = Settings(hebrew_model_name="", worker_concurrency=3, window_workers=2, cpu_threads=6)
+    engine = build_engine(settings)
 
     assert isinstance(engine, RoutingEngine)
-    assert isinstance(engine.general, FasterWhisperEngine)
-    assert (engine.general.num_workers, engine.general.cpu_threads) == (3, 6)
+    assert isinstance(engine.general, WindowPoolEngine)
+    assert isinstance(engine.general.fast, FasterWhisperEngine)
+    assert (engine.general.fast.num_workers, engine.general.fast.cpu_threads) == (6, 6)
+
+
+def test_build_engine_splits_the_cores_between_windows_when_cpu_threads_is_auto() -> None:
+    engine = build_engine(Settings(hebrew_model_name="", window_workers=4, cpu_threads=0))
+
+    assert isinstance(engine, RoutingEngine)
+    assert isinstance(engine.general, WindowPoolEngine)
+    assert isinstance(engine.general.fast, FasterWhisperEngine)
+    assert engine.general.fast.cpu_threads == max(1, (os.cpu_count() or 1) // 4)
+
+
+def test_build_engine_adds_a_strong_model_per_route_only_when_named() -> None:
+    engine = build_engine(
+        Settings(
+            model_name="turbo",
+            strong_model_name="large-v3",
+            hebrew_model_name="ivrit",
+            hebrew_strong_model_name="",
+        )
+    )
+
+    assert engine.model_names == ["turbo", "large-v3", "ivrit"]
+    assert isinstance(engine, RoutingEngine)
+    assert engine.general.model_names[0] == "turbo"

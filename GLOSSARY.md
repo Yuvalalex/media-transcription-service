@@ -20,15 +20,25 @@ The domain language of this service. Use these words in code, tests, logs and do
 
 **Normalized audio**: the 16 kHz mono WAV that ffmpeg produces from the media file under `DATA_DIR/work`. The engine only ever reads this.
 
-**Engine**: the module that turns normalized audio into segments. Interface: `load()` and `transcribe(path, language, on_segment, should_stop, *, hotwords)`. Adapters: `FasterWhisperEngine`, `FakeEngine`.
+**Engine**: the module that turns normalized audio into segments. Interface: `load()` and `transcribe(path, language, on_segment, should_stop, *, hotwords)`. Adapters: `FasterWhisperEngine`, `FakeEngine`, `RoutingEngine`, `WindowPoolEngine`.
 
 **Routing**: choosing which model transcribes a job by its language (ADR 0013): Hebrew goes to the Hebrew model, every other language to the general model. Done by `RoutingEngine`. `routed_by` records whether the language was `detected` or `requested`.
+
+**Window**: a slice of the normalized audio, cut at silences, that one model call transcribes (ADR 0020). Window 0 is at most `FIRST_WINDOW_SEC`, the rest at most `WINDOW_SEC`. Planned by `plan_windows`. _Avoid_: chunk (faster-whisper's own 30 s chunks are a different thing).
+
+**Window pool**: `WindowPoolEngine`: runs up to `WINDOW_WORKERS` windows of one job at once, window 0 first, and emits segments strictly in window order so ids stay contiguous.
+
+**Escalation**: transcribing an unsure window again with the strong model (`STRONG_MODEL_NAME`, `HEBREW_STRONG_MODEL_NAME`); the strong result replaces the fast one when its mean word probability is at least as high. A window is unsure below `ESCALATE_BELOW` or when any segment has a flag.
+
+**Breaker**: per strong model, shared across jobs: opens when a strong call raises or exceeds `WINDOW_BUDGET_SEC`, so unsure windows keep the fast result; closes after `BREAKER_COOLDOWN_SEC`.
+
+**First-segment time**: seconds from the start of a job's processing to its first segment; `transcript.metrics.first_segment_sec`, shown in the UI as "first words".
 
 **Language detection**: the general model reading the first 30 s of speech and naming its language and probability. Runs only when the job has no requested language.
 
 **Segment flag**: a review hint on a segment, never a deletion (ADR 0014): `possible_hallucination` or `low_confidence`. _Avoid_: error, warning.
 
-**Content cache**: reuse of a completed job's transcript when a new upload has the same `content_key` (file sha256 + model names + language + hotwords + beam size + batch size, ADR 0016). The new job is inserted already `completed` with `cached_from` set to the source job; the engine does not run. _Avoid_: dedup, memoization.
+**Content cache**: reuse of a completed job's transcript when a new upload has the same `content_key` (file sha256 + model names + language + hotwords + beam size + batch size + window and escalation settings, ADR 0016, 0020). The new job is inserted already `completed` with `cached_from` set to the source job; the engine does not run. _Avoid_: dedup, memoization.
 
 **Hotwords**: names and terms the user supplies at upload to bias recognition (faster-whisper `hotwords`). Shown in the UI as "names and terms". _Avoid_: vocabulary, glossary.
 

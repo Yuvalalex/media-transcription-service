@@ -41,3 +41,16 @@ def test_invalid_values_are_rejected(
 
     with pytest.raises(ValidationError):
         Settings(_env_file=None)
+
+
+def test_window_pool_defaults_and_bounds() -> None:
+    settings = Settings(_env_file=None)
+
+    assert settings.window_workers == 3
+    assert (settings.first_window_sec, settings.window_sec) == (8.0, 28.0)
+    assert (settings.escalate_below, settings.window_budget_sec) == (0.6, 8.0)
+    assert (settings.breaker_cooldown_sec, settings.strong_model_name) == (300.0, "")
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, window_sec=31)
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, window_workers=9)
