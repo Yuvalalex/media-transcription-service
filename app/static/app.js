@@ -181,7 +181,10 @@ function startJob(body, file) {
   // The user's own file plays back locally; the server has no media endpoint.
   mediaUrl = URL.createObjectURL(file);
   player = file.type.startsWith("video/") ? $("video") : $("audio");
-  player.src = mediaUrl;
+  // Only ever a same-origin blob: URL minted by the browser, never text from the file.
+  if (new URL(mediaUrl).protocol === "blob:") {
+    player.src = mediaUrl;
+  }
 
   $("job-file").textContent = file.name;
   $("job").hidden = false;
