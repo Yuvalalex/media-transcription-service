@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 import time
 from pathlib import Path
 
@@ -21,6 +22,7 @@ class FakeEngine:
         load_error: Exception | None = None,
         transcribe_error: Exception | None = None,
         load_delay: float = 0.0,
+        load_gate: threading.Event | None = None,
         low_confidence_words: bool = False,
     ) -> None:
         self.model_name = model_name
@@ -31,6 +33,7 @@ class FakeEngine:
         self.load_error = load_error
         self.transcribe_error = transcribe_error
         self.load_delay = load_delay
+        self.load_gate = load_gate
         self.low_confidence_words = low_confidence_words
         self.loaded = False
         self.calls: list[tuple[str | None, str | None]] = []
@@ -41,6 +44,10 @@ class FakeEngine:
         return [self.model_name]
 
     def load(self) -> None:
+        if self.load_gate is not None:
+            # A test holds the model "loading" until it releases the gate; the timeout stops a
+            # test that raised before releasing it from hanging the run.
+            self.load_gate.wait(timeout=30)
         time.sleep(self.load_delay)
         if self.load_error is not None:
             raise self.load_error

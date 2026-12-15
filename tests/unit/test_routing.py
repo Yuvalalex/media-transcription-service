@@ -4,7 +4,10 @@ from pathlib import Path
 
 import pytest
 
+from app.config import Settings
+from app.engines import build_engine
 from app.engines.fake import FakeEngine
+from app.engines.faster_whisper_engine import FasterWhisperEngine
 from app.engines.routing import RoutingEngine
 
 AUDIO = Path("unused.wav")
@@ -93,3 +96,19 @@ def test_general_load_failure_propagates(hebrew: FakeEngine) -> None:
 
     with pytest.raises(RuntimeError, match="disk full"):
         RoutingEngine(broken, hebrew).load()
+
+
+def test_build_engine_routes_hebrew_only_when_a_hebrew_model_is_set() -> None:
+    with_hebrew = build_engine(Settings(model_name="small", hebrew_model_name="ivrit"))
+    general_only = build_engine(Settings(model_name="small", hebrew_model_name=""))
+
+    assert with_hebrew.model_names == ["small", "ivrit"]
+    assert general_only.model_names == ["small"]
+
+
+def test_build_engine_gives_each_worker_its_own_model_slot() -> None:
+    engine = build_engine(Settings(hebrew_model_name="", worker_concurrency=3, cpu_threads=6))
+
+    assert isinstance(engine, RoutingEngine)
+    assert isinstance(engine.general, FasterWhisperEngine)
+    assert (engine.general.num_workers, engine.general.cpu_threads) == (3, 6)
