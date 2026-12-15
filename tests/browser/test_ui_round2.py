@@ -134,6 +134,7 @@ def test_typing_a_space_in_the_hotwords_field_does_not_toggle_playback(
 ) -> None:
     finish(page, media)
 
+    page.locator("#advanced summary").click()
     page.locator("#hotwords").click()
     page.keyboard.type("Ada Lovelace")
 
@@ -243,6 +244,7 @@ def test_the_transcript_direction_follows_the_transcript_not_the_ui_language(
     page: Page, media: Path
 ) -> None:
     page.get_by_role("button", name="עברית").click()
+    page.locator("#advanced summary").click()
     page.locator("#language").select_option("en")
     transcribe(page, media, name="תמלול")
 
@@ -256,6 +258,7 @@ def test_no_console_errors_during_a_full_run_in_the_hebrew_ui(
     open_page: OpenPage, media: Path, console_errors: list[str]
 ) -> None:
     page = open_page(init_script=HEBREW_UI)
+    page.locator("#advanced summary").click()
     page.locator("#language").select_option("he")
     transcribe(page, media, name="תמלול")
     expect(page.locator("#job-status")).to_have_text("הושלם")

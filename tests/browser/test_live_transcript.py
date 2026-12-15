@@ -29,7 +29,9 @@ def shot(page: Page, name: str) -> None:
 
 
 def transcribe(page: Page, media: Path, language: str = "") -> None:
-    page.locator("#language").select_option(language)
+    if language:
+        page.locator("#advanced summary").click()
+        page.locator("#language").select_option(language)
     page.locator("#file").set_input_files(media)
     page.get_by_role("button", name="Transcribe").click()
 
@@ -139,6 +141,7 @@ def test_live_segments_arrive_over_the_events_stream(page: Page, tmp_path: Path)
 
 
 def test_context_field_is_labelled_for_names_and_terms(page: Page) -> None:
+    page.locator("#advanced summary").click()
     expect(page.locator("label[for=hotwords]")).to_have_text("Context / special words (optional)")
     expect(page.locator("#hotwords")).to_have_attribute(
         "placeholder", "Names, acronyms and terms, e.g. Verbatim, GIS, ArcGIS"

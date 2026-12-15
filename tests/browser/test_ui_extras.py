@@ -103,7 +103,13 @@ def test_the_record_button_is_hidden_when_the_browser_cannot_record(
 # ---------- saved terms ----------
 
 
+def open_advanced(page: Page) -> None:
+    """Saved terms live in the closed Advanced drawer with the hotwords field."""
+    page.locator("#advanced summary").click()
+
+
 def test_saved_terms_prefill_an_empty_field_after_a_reload(page: Page) -> None:
+    open_advanced(page)
     page.locator("#hotwords").fill("ArcGIS, Verbatim")
     page.get_by_role("button", name="Save terms").click()
 
@@ -117,6 +123,7 @@ def test_saved_terms_prefill_an_empty_field_after_a_reload(page: Page) -> None:
 
 
 def test_saving_terms_splits_trims_and_dedupes_without_regard_to_case(page: Page) -> None:
+    open_advanced(page)
     page.locator("#hotwords").fill("GIS,  gis , ArcGIS ,, Gis")
     page.get_by_role("button", name="Save terms").click()
 
@@ -124,6 +131,7 @@ def test_saving_terms_splits_trims_and_dedupes_without_regard_to_case(page: Page
 
 
 def test_saving_terms_keeps_at_most_forty(page: Page) -> None:
+    open_advanced(page)
     page.locator("#hotwords").fill(", ".join(f"t{n}" for n in range(60)))
     page.get_by_role("button", name="Save terms").click()
 
@@ -131,6 +139,7 @@ def test_saving_terms_keeps_at_most_forty(page: Page) -> None:
 
 
 def test_saving_terms_keeps_the_joined_list_within_the_field_limit(page: Page) -> None:
+    open_advanced(page)
     page.locator("#hotwords").fill(", ".join(f"word-{n:03d}-{'x' * 20}" for n in range(30)))
     page.get_by_role("button", name="Save terms").click()
 
@@ -140,6 +149,7 @@ def test_saving_terms_keeps_the_joined_list_within_the_field_limit(page: Page) -
 def test_removing_a_chip_updates_storage_and_survives_a_reload(open_page: OpenPage) -> None:
     page = open_page(init_script=seed("hotwordsDictionary", ["ArcGIS", "Verbatim"]))
     expect(page.locator("#terms .term")).to_have_count(2)
+    open_advanced(page)
 
     page.get_by_role("button", name="Remove ArcGIS").click()
 
@@ -151,6 +161,7 @@ def test_removing_a_chip_updates_storage_and_survives_a_reload(open_page: OpenPa
 
 def test_a_saved_term_chip_adds_the_term_to_the_field_once(open_page: OpenPage) -> None:
     page = open_page(init_script=seed("hotwordsDictionary", ["ArcGIS", "Verbatim"]))
+    open_advanced(page)
     page.locator("#hotwords").fill("")
 
     page.get_by_role("button", name="Add ArcGIS").click()
@@ -161,6 +172,7 @@ def test_a_saved_term_chip_adds_the_term_to_the_field_once(open_page: OpenPage) 
 
 def test_prefill_never_overwrites_what_the_user_already_typed(open_page: OpenPage) -> None:
     page = open_page(init_script=seed("hotwordsDictionary", ["ArcGIS"]))
+    open_advanced(page)
 
     # The field is prefilled on load; clearing and typing is the user's choice and sticks.
     page.locator("#hotwords").fill("Mine")
@@ -178,9 +190,10 @@ def test_a_term_that_looks_like_markup_is_shown_as_text(open_page: OpenPage) -> 
 
 
 def test_saved_terms_are_sent_with_the_upload(page: Page, media: Path) -> None:
+    open_advanced(page)
     page.locator("#hotwords").fill("ArcGIS")
     page.get_by_role("button", name="Save terms").click()
-    page.reload()
+    page.reload()  # the drawer is closed again: saved terms are sent without opening it
 
     with page.expect_response("**/api/v1/transcriptions") as response_info:
         page.locator("#file").set_input_files(media)
@@ -235,4 +248,5 @@ def test_the_speed_selector_has_hebrew_labels(open_page: OpenPage) -> None:
 
     expect(page.locator("label.speed > span")).to_have_text("מהירות")  # inside the hidden job panel
     expect(page.get_by_role("button", name="הקלטה")).to_be_visible()
+    open_advanced(page)
     expect(page.get_by_role("button", name="שמירת מונחים")).to_be_visible()
