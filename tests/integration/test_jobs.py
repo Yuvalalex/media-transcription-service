@@ -12,6 +12,7 @@ import pytest
 from app.config import Settings
 from app.domain.models import Job, JobStatus
 from app.engines.fake import FakeEngine
+from app.engines.routing import RoutingEngine
 from app.errors import Conflict, ModelUnavailable, NotFound, QueueFull
 from app.services.clock import Clock
 from app.services.jobs import JobService, NewJob
@@ -95,6 +96,15 @@ async def submit(service: JobService, tone: Path, **fields: object) -> Job:
     )  # fmt: skip
 
 
+async def wait_until_transcribing(engine: FakeEngine) -> None:
+    """`processing` is set before the deadline is computed; the engine call comes after both."""
+    for _ in range(500):
+        if engine.calls:
+            return
+        await asyncio.sleep(0.01)
+    raise AssertionError("the engine never started")
+
+
 async def wait_for(service: JobService, job_id: str, *statuses: JobStatus) -> Job:
     for _ in range(500):
         job = await service.get(job_id)
@@ -165,7 +175,7 @@ async def test_deadline_fails_with_timeout(make_service, tone, clock) -> None:  
     engine = FakeEngine(segment_count=200, delay=0.01)
     service = await make_service(engine)
     job = await submit(service, tone)
-    await wait_for(service, job.id, JobStatus.PROCESSING)
+    await wait_until_transcribing(engine)
 
     clock.advance(3.0 * 3 + 301)  # duration x 3 + 300 s
     failed = await wait_for(service, job.id, JobStatus.FAILED)
@@ -177,7 +187,7 @@ async def test_timed_out_job_frees_the_worker(make_service, tone, clock) -> None
     engine = FakeEngine(segment_count=200, delay=0.01)
     service = await make_service(engine)
     slow = await submit(service, tone)
-    await wait_for(service, slow.id, JobStatus.PROCESSING)
+    await wait_until_transcribing(engine)
     clock.advance(3.0 * 3 + 301)
     await wait_for(service, slow.id, JobStatus.FAILED)
 
@@ -369,3 +379,49 @@ async def test_concurrent_submits_cannot_exceed_queue_size(make_service, tone, t
 
     assert sum(isinstance(r, QueueFull) for r in results) == 1
     assert sum(isinstance(r, Job) for r in results) == 1
+
+
+async def test_degraded_transcript_is_not_served_from_cache_after_restart(  # type: ignore[no-untyped-def]
+    make_service, tone
+) -> None:
+    broken = FakeEngine(model_name="ivrit", load_error=RuntimeError("no such repo"))
+    slow_general = FakeEngine(model_name="turbo", load_delay=0.2)
+    degraded = await make_service(RoutingEngine(slow_general, broken), start=False)
+    await degraded.start()
+    queued = await submit(degraded, tone, sha256="same")  # accepted while still `loading`
+    await wait_for(degraded, queued.id, JobStatus.COMPLETED)
+    await degraded.stop(grace=1)
+
+    healthy_engine = RoutingEngine(FakeEngine(model_name="turbo"), FakeEngine(model_name="ivrit"))
+    healthy = await make_service(healthy_engine)
+    again = await submit(healthy, tone, sha256="same")
+
+    assert again.status is JobStatus.QUEUED
+
+
+async def test_start_deletes_orphan_upload_spool_files(make_service) -> None:  # type: ignore[no-untyped-def]
+    service = await make_service(start=False)
+    service.files.ensure_dirs()
+    orphan = service.files.uploads_dir / "incoming-x.mp3"
+    orphan.write_bytes(b"partial")
+    media = service.files.media_path("real-job", ".mp3")
+    media.write_bytes(b"queued media")
+
+    await service.start()
+
+    assert not orphan.exists()
+    assert media.read_bytes() == b"queued media"
+
+
+async def test_job_queued_while_model_fails_to_load_ends_model_unavailable(  # type: ignore[no-untyped-def]
+    make_service, tone
+) -> None:
+    engine = FakeEngine(load_delay=0.2, load_error=RuntimeError("no such repo"))
+    service = await make_service(engine, start=False)
+    await service.start()
+    queued = await submit(service, tone)  # accepted while the model is still `loading`
+
+    failed = await wait_for(service, queued.id, JobStatus.FAILED)
+
+    assert failed.error_code == "model_unavailable"
+    assert service.model_state == "failed"

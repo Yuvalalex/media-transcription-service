@@ -18,7 +18,7 @@ from app.errors import InvalidRequest, MediaTooLong, RateLimited, UnsupportedMed
 from app.services.jobs import JobService, NewJob
 from app.services.media import Media
 from app.services.rate_limit import RateLimiter
-from app.storage.files import FileStore
+from app.storage.files import INCOMING_PREFIX, FileStore
 
 MAX_HOTWORDS_CHARS = 500
 
@@ -58,7 +58,10 @@ class Intake:
 
         # Saved under a temporary id; JobService renames it to the job id on submit.
         stored = await self.files.save(
-            stream, f"incoming-{uuid.uuid4()}", extension, max_bytes=self.settings.max_upload_bytes
+            stream,
+            f"{INCOMING_PREFIX}{uuid.uuid4()}",
+            extension,
+            max_bytes=self.settings.max_upload_bytes,
         )
         try:
             info = await asyncio.to_thread(self.media.probe, stored.path)

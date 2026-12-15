@@ -15,11 +15,12 @@ from app.config import ALLOWED_EXTENSIONS, Settings
 from app.domain.formats import MEDIA_TYPES, render
 from app.domain.languages import LANGUAGES
 from app.domain.models import JobStatus
-from app.engines.routing import RoutingEngine
 from app.errors import NotReady
 from app.services.intake import Intake
 from app.services.jobs import JobService
 
+# TRADE-OFF: no authentication, every client sees every job (ADR 0010); production would add
+# an auth layer and per-owner jobs (upgrade when the service leaves a trusted network).
 router = APIRouter()
 api = APIRouter(prefix=API, tags=["transcriptions"])
 
@@ -150,9 +151,7 @@ async def delete_transcription(request: Request, job_id: str) -> Response:
 async def get_config(request: Request) -> ConfigOut:
     settings: Settings = request.app.state.settings
     jobs = _jobs(request)
-    engine = jobs.engine
-    hebrew = engine.hebrew if isinstance(engine, RoutingEngine) else None
-    general = engine.general.model_names[0] if isinstance(engine, RoutingEngine) else None
+    general, hebrew = jobs.model_pair
     return ConfigOut(
         limits=LimitsOut(
             max_upload_mb=settings.max_upload_mb,
@@ -166,8 +165,8 @@ async def get_config(request: Request) -> ConfigOut:
         default_language=settings.default_language or None,
         export_formats=["txt", "srt", "vtt", "json"],
         models=ModelsOut(
-            general=general or engine.model_names[0],
-            hebrew=hebrew.model_names[0] if hebrew else None,
+            general=general,
+            hebrew=hebrew,
             hebrew_routing=hebrew is not None,
             state=jobs.model_state,
             device=settings.device,

@@ -84,7 +84,7 @@ def test_hebrew_load_failure_degrades_to_general(general: FakeEngine) -> None:
     engine.load()
     transcript = engine.transcribe(AUDIO, "he", _noop, _never)
 
-    assert engine.degraded
+    assert engine.model_names == ["turbo"]
     assert transcript.model == "turbo"
 
 

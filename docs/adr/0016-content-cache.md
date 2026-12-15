@@ -22,5 +22,6 @@ Re-uploading the same file with the same options costs a full transcription. The
 - A hit is itself `completed` with the same key, so it can become the newest source for later hits. Its TTL starts at hit time, so repeated uploads extend how long the transcript stays available.
 - Changing the model, `language`, `hotwords`, `BEAM_SIZE` or `BATCH_SIZE` changes the key, so a settings change never serves a stale transcript. Decoding settings that are not in the key (VAD, `condition_on_previous_text`, word timestamps) are fixed by ADR 0014; changing them in code needs a key bump.
 - Failed, cancelled and in-flight jobs are never cache sources.
+- A job's key is computed at submit, possibly while the model is still loading. If the engine then drops a model at load (the Hebrew model fails, ADR 0013), `JobService` completes its jobs with `content_key = NULL`, so a degraded transcript is never served as a healthy one.
 - Cached transcripts are shared across clients: anyone who uploads the same bytes gets a transcript produced from another upload. Accepted with no accounts (ADR 0010); production would scope the key by owner.
 - Tests: `tests/integration/test_jobs.py` covers a hit (`test_same_content_is_served_from_cache`) and a hotwords miss. Misses for language, model, beam size and batch size are not yet tested.

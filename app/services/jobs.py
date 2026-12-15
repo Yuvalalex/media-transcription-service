@@ -8,7 +8,6 @@ and the content cache. Nothing outside this module touches a running job.
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import hashlib
 import threading
 import time
@@ -23,6 +22,7 @@ from pydantic import BaseModel
 from app.config import Settings
 from app.domain.models import Job, JobStatus, Segment
 from app.engines.base import Engine, TranscriptionStopped
+from app.engines.routing import RoutingEngine
 from app.errors import Conflict, MediaUnreadable, ModelUnavailable, NotFound, QueueFull
 from app.logging import get_logger
 from app.services.clock import Clock, system_clock
@@ -84,6 +84,7 @@ class JobService:
         self._tasks: list[asyncio.Task[None]] = []
         self._model_state: ModelState = "loading"
         self._loaded = asyncio.Event()
+        self._degraded = False  # the engine dropped a model at load: its transcripts are not cached
         self._accepting = False
         self._shutting_down = False
         self._admission = asyncio.Lock()
@@ -96,10 +97,12 @@ class JobService:
         interrupted = await asyncio.to_thread(self.repo.fail_interrupted, finished_at=self.now())
         for job_id in interrupted:
             await asyncio.to_thread(self.files.work_path(job_id).unlink, missing_ok=True)
+        orphans = await asyncio.to_thread(self.files.delete_orphan_spool_files)
         queued = await asyncio.to_thread(self.repo.list_queued)
         for job_id in queued:
             self._queue.put_nowait(job_id)
-        log.info("jobs.recovered", interrupted=len(interrupted), requeued=len(queued))
+        log.info("jobs.recovered", interrupted=len(interrupted), requeued=len(queued),
+                 orphan_uploads=orphans)  # fmt: skip
 
         self._accepting = True
         self._tasks.append(asyncio.create_task(self._load_model(), name="model-load"))
@@ -120,8 +123,12 @@ class JobService:
         for task in self._tasks:
             task.cancel()
         for task in self._tasks:
-            with contextlib.suppress(asyncio.CancelledError, Exception):
+            try:
                 await task
+            except asyncio.CancelledError:  # we just cancelled it
+                pass
+            except Exception:
+                log.exception("jobs.task_failed_on_stop", task=task.get_name())
         self._tasks.clear()
 
     async def wait_until_loaded(self) -> None:
@@ -140,6 +147,14 @@ class JobService:
     @property
     def model_state(self) -> ModelState:
         return self._model_state
+
+    @property
+    def model_pair(self) -> tuple[str, str | None]:
+        """The general model and the Hebrew model (`None` without Hebrew routing), for `/config`."""
+        if isinstance(self.engine, RoutingEngine):
+            hebrew = self.engine.hebrew
+            return self.engine.general.model_names[0], hebrew.model_names[0] if hebrew else None
+        return self.engine.model_names[0], None
 
     # ---- commands ---------------------------------------------------------------------------
 
@@ -254,6 +269,8 @@ class JobService:
 
     def _content_key(self, new: NewJob) -> str:
         """Same bytes + same models + same language + same hotwords = same transcript."""
+        # TRADE-OFF: the cache is shared by all clients (ADR 0016); production would scope the
+        # key by owner (upgrade when accounts exist).
         parts = [
             new.sha256,
             ",".join(self.engine.model_names),
@@ -266,8 +283,11 @@ class JobService:
 
     async def _load_model(self) -> None:
         started = time.perf_counter()
+        configured = list(self.engine.model_names)
         try:
             await asyncio.to_thread(self.engine.load)
+            # A job queued while loading, or before a restart, carries a key for `configured`.
+            self._degraded = list(self.engine.model_names) != configured
         except Exception:
             self._model_state = "failed"
             log.exception("model.load_failed", models=self.engine.model_names)
@@ -325,7 +345,7 @@ class JobService:
             raise
         deadline = self.clock.monotonic() + deadline_seconds(job.duration_sec)
         wav = self.files.work_path(job_id)
-        media = self.files.uploads_dir / job.stored_name
+        media = self.files.media_path(job_id, Path(job.stored_name).suffix)
         tracker = _ProgressTracker(self.repo, self.clock, job_id, job.duration_sec)
         began = time.perf_counter()
         try:
@@ -348,7 +368,8 @@ class JobService:
         else:
             elapsed = time.perf_counter() - began
             await asyncio.to_thread(self.repo.complete, job_id, transcript,
-                                    finished_at=self.now(), processing_sec=elapsed)  # fmt: skip
+                                    finished_at=self.now(), processing_sec=elapsed,
+                                    cacheable=not self._degraded)  # fmt: skip
             log.info(
                 "job.completed",
                 job_id=job_id,

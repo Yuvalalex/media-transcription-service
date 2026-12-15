@@ -91,13 +91,18 @@ jobs:
           tags: media-transcription-service:ci
           cache-from: type=gha
           cache-to: type=gha,mode=max
-      - name: Smoke test /health
+      - name: Smoke test /health and /ready (tiny model)
         run: |
-          docker run -d --name svc -p 8000:8000 -e MODEL_NAME=tiny media-transcription-service:ci
-          for i in $(seq 1 30); do
-            curl -fsS http://localhost:8000/health && exit 0
-            sleep 2
+          # HEBREW_MODEL_NAME= turns Hebrew routing off (ADR 0013) so only the tiny model downloads.
+          docker run -d --name svc -p 8000:8000 -e MODEL_NAME=tiny -e HEBREW_MODEL_NAME= media-transcription-service:ci
+          for i in $(seq 1 120); do
+            if curl -fsS http://localhost:8000/ready; then
+              curl -fsS http://localhost:8000/health
+              exit 0
+            fi
+            sleep 5
           done
+          echo "service never became ready"
           docker logs svc
           exit 1
       - name: Trivy image scan (fixable HIGH/CRITICAL)

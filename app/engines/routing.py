@@ -17,7 +17,6 @@ class RoutingEngine:
     def __init__(self, general: DetectingEngine, hebrew: Engine | None) -> None:
         self.general = general
         self.hebrew = hebrew
-        self.degraded = False
 
     @property
     def model_names(self) -> list[str]:
@@ -35,7 +34,6 @@ class RoutingEngine:
         except Exception:
             log.exception("model.load_failed", model=self.hebrew.model_names, fallback="general")
             self.hebrew = None
-            self.degraded = True
 
     def transcribe(
         self,
