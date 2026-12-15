@@ -402,3 +402,17 @@ async def test_start_deletes_orphan_upload_spool_files(make_service) -> None:  #
 
     assert not orphan.exists()
     assert media.read_bytes() == b"queued media"
+
+
+async def test_job_queued_while_model_fails_to_load_ends_model_unavailable(  # type: ignore[no-untyped-def]
+    make_service, tone
+) -> None:
+    engine = FakeEngine(load_delay=0.2, load_error=RuntimeError("no such repo"))
+    service = await make_service(engine, start=False)
+    await service.start()
+    queued = await submit(service, tone)  # accepted while the model is still `loading`
+
+    failed = await wait_for(service, queued.id, JobStatus.FAILED)
+
+    assert failed.error_code == "model_unavailable"
+    assert service.model_state == "failed"
