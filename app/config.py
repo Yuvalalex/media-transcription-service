@@ -30,10 +30,15 @@ class Settings(BaseSettings):
 
     # Engine
     model_name: str = "large-v3-turbo"
+    # ADR 0013: Hebrew goes to this model; empty turns routing off.
+    hebrew_model_name: str = "ivrit-ai/whisper-large-v3-turbo-ct2"
     device: Literal["cpu", "cuda", "auto"] = "cpu"
     compute_type: str = "int8"
     cpu_threads: int = Field(default=0, ge=0)
     default_language: str = ""
+    beam_size: int = Field(default=5, ge=1, le=10)
+    # ADR 0014: 0 = sequential "quality" decoding; >0 = BatchedInferencePipeline.
+    batch_size: int = Field(default=0, ge=0, le=64)
 
     # Limits
     max_upload_mb: int = Field(default=500, ge=1)
