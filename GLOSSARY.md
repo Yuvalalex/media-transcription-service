@@ -18,7 +18,9 @@ The domain language of this service. Use these words in code, tests, logs and do
 
 **Probe**: running `ffprobe` on the media file to read its duration and confirm it has an audio stream.
 
-**Normalized audio**: the 16 kHz mono WAV that ffmpeg produces from the media file under `DATA_DIR/work`. The engine only ever reads this.
+**Normalized audio**: the 16 kHz mono WAV, loudness-levelled with `dynaudnorm` (ADR 0019), that ffmpeg produces from the media file under `DATA_DIR/work`. The engine only ever reads this. Its recipe is named by `AUDIO_PIPELINE` and is part of the `content_key`.
+
+**Watch**: following one job as it changes, from `JobService.watch` to the `/events` stream (ADR 0019). A watcher is woken by the engine thread on each segment. _Avoid_: subscribe, listen.
 
 **Engine**: the module that turns normalized audio into segments. Interface: `load()` and `transcribe(path, language, on_segment, should_stop, *, hotwords)`. Adapters: `FasterWhisperEngine`, `FakeEngine`.
 
@@ -28,7 +30,7 @@ The domain language of this service. Use these words in code, tests, logs and do
 
 **Segment flag**: a review hint on a segment, never a deletion (ADR 0014): `possible_hallucination` or `low_confidence`. _Avoid_: error, warning.
 
-**Content cache**: reuse of a completed job's transcript when a new upload has the same `content_key` (file sha256 + model names + language + hotwords + beam size + batch size, ADR 0016). The new job is inserted already `completed` with `cached_from` set to the source job; the engine does not run. _Avoid_: dedup, memoization.
+**Content cache**: reuse of a completed job's transcript when a new upload has the same `content_key` (file sha256 + model names + language + hotwords + beam size + batch size + audio pipeline, ADR 0016). The new job is inserted already `completed` with `cached_from` set to the source job; the engine does not run. _Avoid_: dedup, memoization.
 
 **Hotwords**: names and terms the user supplies at upload to bias recognition (faster-whisper `hotwords`). Shown in the UI as "names and terms". _Avoid_: vocabulary, glossary.
 

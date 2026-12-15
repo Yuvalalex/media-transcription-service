@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import struct
 import wave
 from pathlib import Path
 
@@ -56,3 +57,21 @@ def test_normalize_timeout_raises_unreadable(tmp_path: Path) -> None:
         slow.to_wav16k_mono(source, tmp_path / "out.wav", duration=5.0)
 
     assert not (tmp_path / "out.wav").exists()
+
+
+def _peak(path: Path) -> int:
+    with wave.open(str(path)) as wav:
+        samples = struct.unpack(f"<{wav.getnframes()}h", wav.readframes(wav.getnframes()))
+    return int(max(abs(sample) for sample in samples))
+
+
+def test_normalize_lifts_a_quiet_recording(media: Media, tmp_path: Path) -> None:
+    # dynaudnorm smooths its gain over ~15 s, so a clip shorter than that is barely lifted.
+    quiet = fx.quiet_tone(tmp_path / "quiet.wav", seconds=30.0, volume_db=-40)
+    target = tmp_path / "out.wav"
+
+    media.to_wav16k_mono(quiet, target, duration=30.0)
+
+    with wave.open(str(target)) as wav:
+        assert (wav.getframerate(), wav.getnchannels(), wav.getsampwidth()) == (16000, 1, 2)
+    assert _peak(target) >= 9 * _peak(quiet)  # dynaudnorm's default maximum gain is 10x

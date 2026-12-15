@@ -21,6 +21,14 @@ def tone(path: Path, seconds: float = 2.0) -> Path:
     return path
 
 
+def quiet_tone(path: Path, seconds: float = 2.0, volume_db: float = -40) -> Path:
+    _ffmpeg(
+        *("-f", "lavfi", "-i", f"sine=frequency=440:duration={seconds}"),
+        *("-af", f"volume={volume_db}dB", "-c:a", "pcm_s16le", str(path)),
+    )
+    return path
+
+
 def silence(path: Path, seconds: float = 2.0) -> Path:
     _ffmpeg("-f", "lavfi", "-i", "anullsrc=r=16000:cl=mono", "-t", str(seconds), str(path))
     return path
