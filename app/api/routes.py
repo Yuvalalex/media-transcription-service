@@ -18,6 +18,8 @@ from app.errors import NotReady
 from app.services.intake import Intake
 from app.services.jobs import JobService
 
+# TRADE-OFF: no authentication, every client sees every job (ADR 0010); production would add
+# an auth layer and per-owner jobs (upgrade when the service leaves a trusted network).
 router = APIRouter()
 api = APIRouter(prefix=API, tags=["transcriptions"])
 

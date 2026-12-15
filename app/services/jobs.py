@@ -269,6 +269,8 @@ class JobService:
 
     def _content_key(self, new: NewJob) -> str:
         """Same bytes + same models + same language + same hotwords = same transcript."""
+        # TRADE-OFF: the cache is shared by all clients (ADR 0016); production would scope the
+        # key by owner (upgrade when accounts exist).
         parts = [
             new.sha256,
             ",".join(self.engine.model_names),

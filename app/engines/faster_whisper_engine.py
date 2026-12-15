@@ -102,6 +102,9 @@ class FasterWhisperEngine:
                 segment = flag_segment(_to_segment(len(segments), raw))
                 segments.append(segment)
                 on_segment(segment)
+            # TRADE-OFF: a thread cannot be killed, so stop waits for the current segment;
+            # production would run the model in a killable subprocess (upgrade when segments
+            # take tens of seconds).
             if should_stop():
                 raise TranscriptionStopped
         return Transcript(
