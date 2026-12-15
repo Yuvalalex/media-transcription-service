@@ -65,8 +65,8 @@ def _peak(path: Path) -> int:
     return int(max(abs(sample) for sample in samples))
 
 
-def test_normalize_lifts_a_quiet_recording(media: Media, tmp_path: Path) -> None:
-    # dynaudnorm smooths its gain over ~15 s, so a clip shorter than that is barely lifted.
+def test_normalize_keeps_the_recording_level(media: Media, tmp_path: Path) -> None:
+    # ADR 0019 amendment: levelling (dynaudnorm) made Hebrew transcripts worse, so none is applied.
     quiet = fx.quiet_tone(tmp_path / "quiet.wav", seconds=30.0, volume_db=-40)
     target = tmp_path / "out.wav"
 
@@ -74,4 +74,4 @@ def test_normalize_lifts_a_quiet_recording(media: Media, tmp_path: Path) -> None
 
     with wave.open(str(target)) as wav:
         assert (wav.getframerate(), wav.getnchannels(), wav.getsampwidth()) == (16000, 1, 2)
-    assert _peak(target) >= 9 * _peak(quiet)  # dynaudnorm's default maximum gain is 10x
+    assert _peak(target) <= 1.2 * _peak(quiet)
