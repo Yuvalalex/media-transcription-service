@@ -39,7 +39,7 @@ make demo      # fetch_clips + record + encode
 
 Steps on their own: `uv run python -m scripts.demo.fetch_clips`,
 `uv run python -m scripts.demo.record`, `scripts/demo/encode.sh`.
-Outputs: `docs/demo/demo.mp4` and `docs/demo/demo.gif` (each under 10 MB; not committed yet).
+Outputs: `docs/demo/demo.mp4` and `docs/demo/demo.gif` (the committed take: 48 s, GIF 638 KB, MP4 323 KB).
 
 Live text only shows for an uncached job. Within the result TTL (24 h) a second recording of the
 same clip is served from the content cache (ADR 0016) and finishes instantly with no live text.
@@ -49,5 +49,6 @@ server runs one job at a time, so other uploads in the queue stretch the video.
 ## Keeping it in sync with the UI
 
 All selectors and the wait conditions are the block at the top of `scripts/demo/record.py`.
-The live text hook is `#partial` (no role yet): switch it to a role or label selector when the
-streaming UI lands.
+Live and final text are the `#segments li` rows; clicking one seeks the synced player.
+Frames come from Chrome's CDP screencast, not Playwright video, so no Playwright browser or
+ffmpeg build is downloaded.
