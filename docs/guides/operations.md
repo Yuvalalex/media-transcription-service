@@ -6,8 +6,8 @@ For an operator or an agent debugging a running container. Words in **bold** are
 
 | Endpoint | Answers | Use it for |
 |----------|---------|------------|
-| `GET /health` | 200 while the process lives; stays fast during a 2-hour transcription | Liveness: restart the container if it fails. The compose and image healthchecks use it |
-| `GET /ready` | 200 when the model is loaded and free disk >= `MIN_FREE_DISK_MB`; else 503 `{status: not_ready, reason}` | Readiness: send traffic only on 200 |
+| `GET /health` | 200 while the process lives; stays fast during a 2-hour transcription | Liveness: the process is up; restart it if this fails. Not used by the healthchecks |
+| `GET /ready` | 200 when the model is loaded and free disk >= `MIN_FREE_DISK_MB`; else 503 `{status: not_ready, reason}` | Readiness: send traffic only on 200. The Dockerfile and compose healthchecks probe it, so the container is `starting` (up to `start_period: 600s`, covering the first-start model download) until the model loads, then `healthy` |
 
 `reason` is `model_loading` (first start downloads about 1.6 GB, see ADR 0009, so wait), `model_failed` (read the `model.load_failed` log line; uploads get 503 `model_unavailable`) or `low_disk` (free space or lower `RESULT_TTL_HOURS`). `GET /api/v1/config` shows the model state, device and limits.
 
