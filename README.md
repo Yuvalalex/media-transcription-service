@@ -7,7 +7,7 @@ Upload an audio or video file, get a timestamped transcript (TXT, SRT, VTT, JSON
 
 ![Demo: a Hebrew and an English clip transcribed live in the web UI, then the SRT download](docs/demo/demo.gif)
 
-A Hebrew clip (right-to-left, unsure words highlighted) and an English clip are transcribed live, the player follows the text, and the SRT is downloaded. Recorded on an Apple M1 CPU with `make demo` ([MP4](docs/demo/demo.mp4), [storyboard](docs/demo/storyboard.md)). 
+A Hebrew clip (right-to-left, unsure words highlighted) and an English clip are transcribed live, the player follows the text, and the SRT is downloaded. Recorded on an Apple M1 CPU with `make demo` ([MP4](docs/demo/demo.mp4), [storyboard](docs/demo/storyboard.md)).
 New to speech-to-text? Read [Start here](docs/guides/start-here.md) first.
 
 ## How it works in 30 seconds
@@ -361,4 +361,4 @@ Product next steps: speaker diarization (for example pyannote) as an optional po
 
 ## Attribution
 
-`tests/data/jfk.flac` is an excerpt of John F. Kennedy's 1961 inaugural address, a US government work in the public domain. It is the sample commonly used by the Whisper project. The service code is MIT ([LICENSE](LICENSE)); model licences are in the table above.
+`tests/data/jfk.flac` is an excerpt of John F. Kennedy's 1961 inaugural address, a US government work in the public domain. It is the sample commonly used by the Whisper project. The Hebrew clip in the demo (`docs/demo/demo.gif`, `demo.mp4`) is from [Google FLEURS](https://huggingface.co/datasets/google/fleurs) ("FLEURS, Conneau et al., Google", CC-BY-4.0). The service code is MIT ([LICENSE](LICENSE)); model licences are in the table above.
