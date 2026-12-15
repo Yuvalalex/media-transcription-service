@@ -32,7 +32,7 @@ Everything lives under `DATA_DIR` (`/data`, the `data` volume):
   work/          normalized WAV per running job; deleted when it ends
 ```
 
-Starlette spools large multipart bodies to the system temp directory before the route runs, so keep free space there too (see the trade-off table in the README).
+Starlette spools large multipart bodies to a temp file before the route runs. The image sets `TMPDIR=/data/tmp` and `FileStore` creates that directory, so spooled uploads sit on the data volume and count against its free space (see the trade-off table in the README).
 
 User filenames are stored in the database for display only, never on disk. Model weights are in the separate `hf-cache` volume (`HF_HOME`), so rebuilding the image does not download them again. To reset: `docker compose down -v` deletes both volumes.
 
