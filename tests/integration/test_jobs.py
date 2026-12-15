@@ -173,6 +173,22 @@ async def test_deadline_fails_with_timeout(make_service, tone, clock) -> None:  
     assert failed.error_code == "timeout"
 
 
+async def test_timed_out_job_frees_the_worker(make_service, tone, clock) -> None:  # type: ignore[no-untyped-def]
+    engine = FakeEngine(segment_count=200, delay=0.01)
+    service = await make_service(engine)
+    slow = await submit(service, tone)
+    await wait_for(service, slow.id, JobStatus.PROCESSING)
+    clock.advance(3.0 * 3 + 301)
+    await wait_for(service, slow.id, JobStatus.FAILED)
+
+    engine.segment_count = 3
+    next_job = await submit(service, tone, sha256="next")
+
+    assert (await wait_for(service, next_job.id, JobStatus.COMPLETED)).error_code is None
+    assert list(service.files.uploads_dir.iterdir()) == []
+    assert list(service.files.work_dir.iterdir()) == []
+
+
 async def test_progress_and_partial_segments_rise(make_service, tone, clock) -> None:  # type: ignore[no-untyped-def]
     engine = FakeEngine(segment_count=40, delay=0.02, segment_seconds=0.075)
     service = await make_service(engine)
