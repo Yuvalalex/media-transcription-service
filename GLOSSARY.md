@@ -20,9 +20,13 @@ The domain language of this service. Use these words in code, tests, logs and do
 
 **Normalized audio**: the 16 kHz mono WAV that ffmpeg produces from the media file under `DATA_DIR/work`. The engine only ever reads this.
 
-**Engine**: the module that turns normalized audio into segments. Interface: `load()` and `transcribe(path, language, on_segment, should_stop, *, hotwords)`. Adapters: `FasterWhisperEngine`, `FakeEngine`.
+**Engine**: the module that turns normalized audio into segments. Interface: `load()` and `transcribe(path, language, on_segment, should_stop, *, hotwords, prompt)`. Adapters: `FasterWhisperEngine`, `FakeEngine`, `RoutingEngine`, `CascadeEngine`.
 
 **Routing**: choosing which model transcribes a job by its language (ADR 0013): Hebrew goes to the Hebrew model, every other language to the general model. Done by `RoutingEngine`. `routed_by` records whether the language was `detected` or `requested`.
+
+**Draft model / refine model**: the two models of the cascade (ADR 0018). The draft model (`DRAFT_MODEL_NAME`, small) transcribes the whole file; the refine model (`MODEL_NAME`, large) re-reads only the unsure runs. Off when `DRAFT_MODEL_NAME` is empty. Done by `CascadeEngine`.
+
+**Unsure run**: consecutive draft segments that carry a **segment flag**. The refine model reads it with 1 s of audio on each side (clamped to the confident neighbours) and its text replaces the draft only if its mean word probability is at least the draft's. A replaced segment records `refined_by`, the refine model's name.
 
 **Language detection**: the general model reading the first 30 s of speech and naming its language and probability. Runs only when the job has no requested language.
 

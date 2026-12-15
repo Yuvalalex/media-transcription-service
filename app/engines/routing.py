@@ -43,6 +43,7 @@ class RoutingEngine:
         should_stop: ShouldStop,
         *,
         hotwords: str | None = None,
+        prompt: str | None = None,
     ) -> Transcript:
         if language:
             code, probability, routed_by = language, 1.0, "requested"
@@ -57,7 +58,9 @@ class RoutingEngine:
             routed_by=routed_by,
             model=target.model_names[0],
         )
-        transcript = target.transcribe(audio, code, on_segment, should_stop, hotwords=hotwords)
+        transcript = target.transcribe(
+            audio, code, on_segment, should_stop, hotwords=hotwords, prompt=prompt
+        )
         return transcript.model_copy(
             update={"language": code, "language_probability": probability, "routed_by": routed_by}
         )

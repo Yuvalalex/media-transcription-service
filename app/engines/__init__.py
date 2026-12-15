@@ -8,7 +8,8 @@ from pathlib import Path
 from huggingface_hub import constants as hf_constants
 
 from app.config import Settings
-from app.engines.base import Engine
+from app.engines.base import DetectingEngine, Engine
+from app.engines.cascade import CascadeEngine
 from app.engines.faster_whisper_engine import FasterWhisperEngine
 from app.engines.routing import RoutingEngine
 
@@ -44,5 +45,8 @@ def build_engine(settings: Settings) -> Engine:
             batch_size=settings.batch_size,
         )
 
+    general: DetectingEngine = whisper(settings.model_name)
+    if settings.draft_model_name:  # ADR 0018: the general route only; Hebrew stays single-model
+        general = CascadeEngine(draft=whisper(settings.draft_model_name), refine=general)
     hebrew = whisper(settings.hebrew_model_name) if settings.hebrew_model_name else None
-    return RoutingEngine(whisper(settings.model_name), hebrew)
+    return RoutingEngine(general, hebrew)

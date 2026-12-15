@@ -1,6 +1,7 @@
 """The engine seam: everything model-specific lives behind this contract.
 
-Adapters: `FasterWhisperEngine` (real), `FakeEngine` (tests), `RoutingEngine` (ADR 0013).
+Adapters: `FasterWhisperEngine` (real), `FakeEngine` (tests), `RoutingEngine` (ADR 0013),
+`CascadeEngine` (ADR 0018).
 """
 
 from __future__ import annotations
@@ -37,9 +38,11 @@ class Engine(Protocol):
         should_stop: ShouldStop,
         *,
         hotwords: str | None = None,
+        prompt: str | None = None,
     ) -> Transcript:
         """Transcribe normalized audio. Calls `on_segment` after each segment, then
-        `should_stop`; raises `TranscriptionStopped` if it returns true."""
+        `should_stop`; raises `TranscriptionStopped` if it returns true. `prompt` is text that
+        precedes the audio (faster-whisper `initial_prompt`)."""
         ...
 
 

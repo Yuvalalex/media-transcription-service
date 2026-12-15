@@ -69,7 +69,7 @@ api  ->  services  ->  storage, engines  ->  domain
 ```
 
 - `domain/` is pure: no disk, network, model or clock. Unit-test it with nothing.
-- `engines/` is the model seam (`base.py` contract). Adapters: `faster_whisper_engine.py`, `fake.py`, and `routing.py` (`RoutingEngine`, ADR 0013), which wraps a general and a Hebrew engine. `build_engine(settings)` in `engines/__init__.py` picks them. Swapping the model touches only this folder.
+- `engines/` is the model seam (`base.py` contract). Adapters: `faster_whisper_engine.py`, `fake.py`, and `routing.py` (`RoutingEngine`, ADR 0013), which wraps a general and a Hebrew engine, and `cascade.py` (`CascadeEngine`, ADR 0018, only when `DRAFT_MODEL_NAME` is set), which drafts with a small model and refines unsure runs with the general one. `build_engine(settings)` in `engines/__init__.py` picks them. Swapping the model touches only this folder.
 - `storage/` owns every SQL statement and every path under `DATA_DIR`.
 - `services/` has two deep modules: `Intake` (upload -> queued job, ADR 0012) and `JobService` (queued job -> terminal status, ADR 0011). Running jobs are touched only inside `JobService`. `api/` only translates HTTP <-> these two.
 - Full picture, request path and invariants: `docs/architecture.md`.

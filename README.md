@@ -113,6 +113,7 @@ Environment variables (or `.env`); `app/config.py` is the source of truth, `.env
 |----------|---------|---------|
 | `MODEL_NAME` | `large-v3-turbo` | The speech model used for every language except Hebrew (faster-whisper name or Hugging Face repo). Bigger models are more accurate and slower |
 | `HEBREW_MODEL_NAME` | `ivrit-ai/whisper-large-v3-turbo-ct2` | A second model tuned for Hebrew; Hebrew audio goes here. Empty = one model for all languages (less memory, weaker Hebrew) |
+| `DRAFT_MODEL_NAME` | empty | A small model (for example `small`) drafts the transcript and `MODEL_NAME` re-reads only the segments the draft was unsure about, to save CPU time. Empty = off. Applies to non-Hebrew audio; loads a third model ([ADR 0018](docs/adr/0018-draft-and-refine.md)) |
 | `DEVICE` | `cpu` | Where the model runs: `cpu`, `cuda` (NVIDIA GPU) or `auto` |
 | `COMPUTE_TYPE` | `int8` | How compactly the model's numbers are stored (CTranslate2 quantization). `int8` is small and fast on CPU; use `float16` on a GPU |
 | `CPU_THREADS` | `0` | How many CPU cores one transcription may use. 0 = the library's default |
@@ -298,8 +299,10 @@ Every shortcut in the code carries a `# TRADE-OFF:` comment. This table is gener
 | `app/api/routes.py:23` | no authentication, every client sees every job (ADR 0010); production would add an auth layer and per-owner jobs (upgrade when the service leaves a trusted network). |
 | `app/api/routes.py:96` | Starlette spools the multipart body to a temp file (TMPDIR=/data/tmp in the image) before this runs, so the rate limit is checked after the body arrives. Production would rate-limit at the proxy and stream uploads straight to object storage. |
 | `app/api/routes.py:107` | the UI polls and `segments_from` trims the payload; production would push segments with server-sent events (upgrade when many viewers watch long jobs). |
-| `app/engines/__init__.py:18` | counts every cached model, not just the one downloading, and gives no total; production would ask the hub for the file sizes (upgrade when a real percentage is needed). |
-| `app/engines/faster_whisper_engine.py:105` | a thread cannot be killed, so stop waits for the current segment; production would run the model in a killable subprocess (upgrade when segments take tens of seconds). |
+| `app/engines/__init__.py:19` | counts every cached model, not just the one downloading, and gives no total; production would ask the hub for the file sizes (upgrade when a real percentage is needed). |
+| `app/engines/cascade.py:28` | cumulative and unsynchronised, read only by the benchmark; production would export a metric (upgrade when the share must be watched per job). |
+| `app/engines/cascade.py:147` | runs are refined one at a time inside the draft callback, so the draft pauses meanwhile; production would batch runs or refine on a separate worker (upgrade when escalated share is high and jobs are long). |
+| `app/engines/faster_whisper_engine.py:107` | a thread cannot be killed, so stop waits for the current segment; production would run the model in a killable subprocess (upgrade when segments take tens of seconds). |
 | `app/services/jobs.py:276` | the cache is shared by all clients (ADR 0016); production would scope the key by owner (upgrade when accounts exist). |
 | `app/services/rate_limit.py:12` | in-process memory, keyed by the connection's peer IP. Production would keep the window in Redis (shared across replicas) and read the client IP from a trusted proxy header. |
 | `Dockerfile:36` | one uvicorn worker on purpose (ADR 0001): the model, queue and rate limiter live in process memory. Production would scale with a shared queue and separate workers. |
