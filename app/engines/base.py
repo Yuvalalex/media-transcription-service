@@ -23,11 +23,9 @@ class Engine(Protocol):
     @property
     def model_names(self) -> list[str]:
         """Models this engine runs, for `/config` and logs."""
-        ...
 
     def load(self) -> None:
         """Load weights. Slow: callers run it in a thread."""
-        ...
 
     def transcribe(
         self,
@@ -40,13 +38,11 @@ class Engine(Protocol):
     ) -> Transcript:
         """Transcribe normalized audio. Calls `on_segment` after each segment, then
         `should_stop`; raises `TranscriptionStopped` if it returns true."""
-        ...
 
 
 class LanguageDetector(Protocol):
     def detect_language(self, audio: Path) -> tuple[str, float]:
         """Language code and probability from the first 30 s of speech."""
-        ...
 
 
 class DetectingEngine(Engine, LanguageDetector, Protocol):
