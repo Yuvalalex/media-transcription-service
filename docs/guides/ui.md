@@ -11,7 +11,8 @@ Three static files in `app/static/` (ADR 0008): `index.html`, `app.js`, `styles.
 5. Playback uses `URL.createObjectURL` of the file the user picked. The server has no media endpoint, so a page reload loses the player and the job view.
 6. Each word is a `<span>` with `data-start`/`data-end`. A `requestAnimationFrame` loop while playing, plus `timeupdate`/`seeked`/`pause`, marks the current segment (`.current`, `aria-current`) and word (`.word.current`); the segment is found by binary search. Clicking a word seeks to it; clicking the time button or the rest of a segment seeks to the segment start. "Follow playback" keeps the current segment in view.
 7. Words with probability below `config.low_confidence_word_probability` get `.low` (wavy amber underline, `title` "Confidence 20%"). "Highlight unsure words" toggles `.plain` on the list.
-8. The list gets `dir` and `lang` from `transcript.language` (or `requested_language` while processing; `dir="auto"` if neither), using `config.rtl_languages`. Styles use logical properties, so the time column sits on the start side in RTL.
+8. On page load it polls `GET /ready` every 3 s (plain `fetch`: a 503 there is expected). While `model_loading` a `role="status"` banner says the model is loading, with `downloaded_mb` when above 0; the form stays usable because uploads queue (ADR 0009). `low_disk` shows a warning and keeps polling; `model_failed` shows the error box and stops; 200 hides the banner and stops.
+9. The list gets `dir` and `lang` from `transcript.language` (or `requested_language` while processing; `dir="auto"` if neither), using `config.rtl_languages`. Styles use logical properties, so the time column sits on the start side in RTL.
 
 API errors show `error.message` and `error.request_id` in one `role="alert"` box.
 
@@ -27,6 +28,6 @@ API errors show `error.message` and `error.request_id` in one `role="alert"` box
 
 ## Tests
 
-`tests/integration/test_ui.py` checks served files, headers and the forbidden sinks. `tests/browser/test_live_transcript.py` (`make browser`, CI job `browser`) runs a real server with `FakeEngine` and drives headless Chromium: segments appear while processing, clicking a word or a time button seeks the player, low-confidence words and their toggle, `dir`/`lang` for Hebrew and English, and no console errors in a full run. Set `UI_SHOTS=<dir>` to save screenshots.
+`tests/integration/test_ui.py` checks served files, headers and the forbidden sinks. `tests/browser/test_live_transcript.py` (`make browser`, CI job `browser`) runs a real server with `FakeEngine` and drives headless Chromium: segments appear while processing, clicking a word or a time button seeks the player, low-confidence words and their toggle, `dir`/`lang` for Hebrew and English, and no console errors in a full run. Set `UI_SHOTS=<dir>` to save screenshots. `tests/browser/test_model_loading.py` starts a server whose model takes 6 s to load and checks the banner shows, the form stays enabled, and the banner hides once ready.
 
-Not covered: drag-and-drop, XHR upload progress, video files, dark mode, auto-scroll behaviour, and the real Whisper output. Check those by hand with `make up`.
+Not covered: the banner's MB line, `model_failed` and `low_disk` texts, drag-and-drop, XHR upload progress, video files, dark mode, auto-scroll behaviour, and the real Whisper output. Check those by hand with `make up`.

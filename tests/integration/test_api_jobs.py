@@ -128,7 +128,11 @@ def test_config_tells_the_ui_which_languages_are_rtl_and_the_confidence_threshol
 
 
 def test_ready_and_openapi(client: TestClient) -> None:
-    assert client.get("/ready").json() == {"status": "ready", "reason": None}
+    assert client.get("/ready").json() == {
+        "status": "ready",
+        "reason": None,
+        "downloaded_mb": None,
+    }
     assert "/api/v1/transcriptions" in client.get("/openapi.json").json()["paths"]
 
 

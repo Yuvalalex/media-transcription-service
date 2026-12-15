@@ -495,5 +495,44 @@ function wire() {
   });
 }
 
+// ---------- model status (first start downloads the model) ----------
+
+const MODEL_STATUS_POLL_MS = 3000;
+const MODEL_LOADING_TEXT =
+  "Loading the transcription model… The first start downloads it once (about 3 GB) and can " +
+  "take several minutes. You can upload now: your file waits in the queue.";
+
+function showModelStatus(text, downloadedMb) {
+  $("model-status-text").textContent = text;
+  $("model-status-progress").textContent =
+    downloadedMb > 0 ? `Downloaded so far: ${downloadedMb} MB` : "";
+  $("model-status").hidden = false;
+}
+
+// /ready is outside /api/v1 and answers 503 while loading, which is expected here, not an error.
+async function checkModelStatus() {
+  let again = true;
+  try {
+    const response = await fetch("/ready");
+    const body = await response.json().catch(() => ({}));
+    if (response.ok) {
+      $("model-status").hidden = true;
+      again = false;
+    } else if (body.reason === "model_failed") {
+      $("model-status").hidden = true;
+      showError("The transcription model failed to load. Check the server logs (make logs).");
+      again = false;
+    } else if (body.reason === "low_disk") {
+      showModelStatus("The server is low on disk space; new uploads may be refused.", 0);
+    } else if (body.reason === "model_loading") {
+      showModelStatus(MODEL_LOADING_TEXT, body.downloaded_mb);
+    }
+  } catch {
+    // The server is restarting or unreachable: keep polling quietly.
+  }
+  if (again) setTimeout(checkModelStatus, MODEL_STATUS_POLL_MS);
+}
+
 wire();
 loadConfig();
+checkModelStatus();

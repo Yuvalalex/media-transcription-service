@@ -115,3 +115,4 @@ class ConfigOut(BaseModel):
 class ReadyOut(BaseModel):
     status: str
     reason: str | None = None
+    downloaded_mb: int | None = None  # only while reason is model_loading

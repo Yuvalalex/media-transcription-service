@@ -72,7 +72,8 @@ async def ready(request: Request) -> JSONResponse:
     state = _jobs(request).ready
     if state.ready:
         return JSONResponse(ReadyOut(status="ready").model_dump())
-    return JSONResponse(ReadyOut(status="not_ready", reason=state.reason).model_dump(), 503)
+    body = ReadyOut(status="not_ready", reason=state.reason, downloaded_mb=state.downloaded_mb)
+    return JSONResponse(body.model_dump(), 503)
 
 
 @api.post(

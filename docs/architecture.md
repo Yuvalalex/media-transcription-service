@@ -79,7 +79,7 @@ All under `/api/v1` except `/health` and `/ready`. OpenAPI at `/docs`. Errors: `
 | DELETE | `/transcriptions/{id}` | 204 | 404 |
 | GET | `/config` | 200 `limits` (`max_upload_mb`, `max_duration_sec`, `max_queue_size`, `rate_limit_per_minute`, `result_ttl_hours`), `extensions`, `languages`, `default_language`, `export_formats`, `models` (`general`, `hebrew`, `hebrew_routing`, `state`, `device`, `compute_type`), `rtl_languages` (sorted codes written right to left), `low_confidence_word_probability` (words below it are flagged; same value as `domain/quality.py`) | - |
 | GET | `/health` | 200 while the process lives | - |
-| GET | `/ready` | 200 when model loaded and >= 1 GB free | 503 `{status: not_ready, reason}`, reason one of `model_loading`, `model_failed`, `low_disk` |
+| GET | `/ready` | 200 when model loaded and >= 1 GB free | 503 `{status: not_ready, reason}`, reason one of `model_loading`, `model_failed`, `low_disk`; while `model_loading` also `downloaded_mb` (hub cache size at the last 10 s heartbeat, 0 before the first) |
 
 | HTTP | `error.code` | When |
 |------|--------------|------|

@@ -21,6 +21,7 @@ from pydantic import BaseModel
 
 from app.config import Settings
 from app.domain.models import Job, JobStatus, Segment
+from app.engines import hub_cache_size_mb
 from app.engines.base import Engine, TranscriptionStopped
 from app.engines.routing import RoutingEngine
 from app.errors import Conflict, MediaUnreadable, ModelUnavailable, NotFound, QueueFull
@@ -36,6 +37,7 @@ PROGRESS_INTERVAL_SEC = 1.0
 CLEANUP_INTERVAL_SEC = 3600.0
 DEADLINE_FACTOR = 3.0
 DEADLINE_FLOOR_SEC = 300.0
+LOAD_HEARTBEAT_SEC = 10.0
 
 ModelState = Literal["loading", "ready", "failed"]
 
@@ -56,6 +58,7 @@ class NewJob(BaseModel):
 class ReadyState:
     ready: bool
     reason: str | None = None
+    downloaded_mb: int | None = None  # only while `model_loading`
 
 
 def deadline_seconds(duration_sec: float) -> float:
@@ -84,6 +87,7 @@ class JobService:
         self._tasks: list[asyncio.Task[None]] = []
         self._model_state: ModelState = "loading"
         self._loaded = asyncio.Event()
+        self._downloaded_mb = 0  # latest heartbeat value, read by /ready without IO
         self._degraded = False  # the engine dropped a model at load: its transcripts are not cached
         self._accepting = False
         self._shutting_down = False
@@ -137,7 +141,7 @@ class JobService:
     @property
     def ready(self) -> ReadyState:
         if self._model_state == "loading":
-            return ReadyState(False, "model_loading")
+            return ReadyState(False, "model_loading", self._downloaded_mb)
         if self._model_state == "failed":
             return ReadyState(False, "model_failed")
         if self.files.free_bytes() < self.settings.min_free_disk_mb * 1024 * 1024:
@@ -281,9 +285,19 @@ class JobService:
         ]
         return hashlib.sha256("\x1f".join(parts).encode()).hexdigest()
 
+    async def _load_heartbeat(self, started: float) -> None:
+        """First start downloads GBs while faster-whisper stays silent: say we are alive."""
+        while True:
+            await asyncio.sleep(LOAD_HEARTBEAT_SEC)
+            self._downloaded_mb = await asyncio.to_thread(hub_cache_size_mb)
+            log.info("model.loading_progress",
+                     elapsed_sec=round(time.perf_counter() - started, 1),
+                     downloaded_mb=self._downloaded_mb)  # fmt: skip
+
     async def _load_model(self) -> None:
         started = time.perf_counter()
         configured = list(self.engine.model_names)
+        heartbeat = asyncio.create_task(self._load_heartbeat(started), name="model-load-heartbeat")
         try:
             await asyncio.to_thread(self.engine.load)
             # A job queued while loading, or before a restart, carries a key for `configured`.
@@ -297,6 +311,7 @@ class JobService:
             log.info("model.ready", models=self.engine.model_names,
                      load_sec=round(time.perf_counter() - started, 1))  # fmt: skip
         finally:
+            heartbeat.cancel()
             self._loaded.set()
 
     async def _fail_queued_without_model(self) -> None:
