@@ -19,3 +19,4 @@
 | [0015](0015-closed-plan-decisions.md) | Plan decisions closed at approval | Accepted |
 | [0016](0016-content-cache.md) | Content cache: an identical upload reuses a completed transcript | Accepted |
 | [0017](0017-live-transcript-ui.md) | Live transcript UI: live segments, word-level playback, direction from language | Accepted |
+| [0018](0018-draft-and-refine.md) | Draft with a small model, refine only the unsure spans with the large one | Proposed |
