@@ -50,10 +50,21 @@ const STRINGS = {
     "drop.sub": "or choose a file",
     "drop.overlay": "Drop to add the file",
     "file.remove": "Remove file",
+    "advanced": "Advanced",
+    "advanced.hint": "Optional. Leave empty and the service detects the language and figures out the rest.",
     "language": "Language",
     "auto": "Auto-detect",
     "hotwords": "Context / special words (optional)",
     "hotwords.placeholder": "Names, acronyms and terms, e.g. Verbatim, GIS, ArcGIS",
+    "terms.save": "Save terms",
+    "terms.list": "Saved terms",
+    "terms.add": "Add {term}",
+    "terms.remove": "Remove {term}",
+    "record": "Record",
+    "record.stop": "Stop",
+    "record.denied": "Microphone access was denied. Allow it in the browser settings and try again.",
+    "record.unavailable": "This browser cannot record from a microphone.",
+    "record.failed": "Recording failed. Check the microphone and try again.",
     "submit": "Transcribe",
     "upload.progress": "Upload progress",
     "limits": "Up to {mb} MB and {min} min. Formats: {formats}.",
@@ -65,6 +76,7 @@ const STRINGS = {
     "download": "Download",
     "copy": "Copy text",
     "copied": "Copied",
+    "speed": "Speed",
     "follow": "Follow playback",
     "unsure": "Highlight unsure words",
     "playback.note": "Playback is available only in the tab you uploaded from",
@@ -153,10 +165,21 @@ const STRINGS = {
     "drop.sub": "או בחרו קובץ",
     "drop.overlay": "שחררו כדי להוסיף את הקובץ",
     "file.remove": "הסרת הקובץ",
+    "advanced": "מתקדם",
+    "advanced.hint": "רשות. אפשר להשאיר ריק והשירות יזהה את השפה ויסדר את השאר.",
     "language": "שפה",
     "auto": "זיהוי אוטומטי",
     "hotwords": "הקשר / מילים מיוחדות (רשות)",
     "hotwords.placeholder": "שמות, ראשי תיבות ומונחים, למשל: ורבטים, GIS, ArcGIS",
+    "terms.save": "שמירת מונחים",
+    "terms.list": "מונחים שמורים",
+    "terms.add": "הוספת {term}",
+    "terms.remove": "הסרת {term}",
+    "record": "הקלטה",
+    "record.stop": "עצירה",
+    "record.denied": "הגישה למיקרופון נחסמה. אפשרו אותה בהגדרות הדפדפן ונסו שוב.",
+    "record.unavailable": "הדפדפן הזה לא יכול להקליט מהמיקרופון.",
+    "record.failed": "ההקלטה נכשלה. בדקו את המיקרופון ונסו שוב.",
     "submit": "תמלול",
     "upload.progress": "התקדמות ההעלאה",
     "limits": "עד {mb} MB ו-{min} דקות. פורמטים: {formats}.",
@@ -168,6 +191,7 @@ const STRINGS = {
     "download": "הורדה",
     "copy": "העתקת טקסט",
     "copied": "הועתק",
+    "speed": "מהירות",
     "follow": "מעקב אחרי הניגון",
     "unsure": "הדגשת מילים לא בטוחות",
     "playback.note": "הניגון זמין רק בלשונית שממנה הקובץ הועלה",
@@ -334,6 +358,8 @@ function applyLang(next) {
   renderChip();
   renderModelNotice();
   renderLimits();
+  renderRecord();
+  renderTerms();
   renderHistory();
   renderFindCount();
   updateTimeline();
@@ -533,6 +559,142 @@ function endUpload() {
   $("upload-status").hidden = true;
 }
 
+// ---------- record from the microphone ----------
+
+// TRADE-OFF: the recording is held in memory until Stop and capped at 30 minutes; production would
+// stream chunks to the server (upgrade when long dictation is a real use).
+const RECORD_MAX_SEC = 30 * 60;
+const RECORD_TICK_MS = 250;
+const RECORD_TYPES = ["audio/webm;codecs=opus", "audio/webm", "audio/ogg;codecs=opus", "audio/ogg"];
+let recorder = null; // the MediaRecorder while recording, else null
+let recordTimer = null;
+
+function renderRecord() {
+  $("record-label").textContent = t(recorder ? "record.stop" : "record");
+}
+
+// The type has no codec suffix so `startJob` can tell audio from video; the name carries the extension.
+function recordingFile(chunks, mime) {
+  const type = mime.split(";")[0] || "audio/webm";
+  const ext = type.includes("ogg") ? "ogg" : type.includes("mp4") ? "m4a" : "webm";
+  const stamp = new Date().toISOString().replace(/\D/g, "").slice(0, 14);
+  return new File(chunks, `recording-${stamp}.${ext}`, { type });
+}
+
+function endRecording() {
+  clearInterval(recordTimer);
+  recorder = null;
+  $("record-time").hidden = true;
+  renderRecord();
+}
+
+async function startRecording() {
+  clearError();
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    return showError(t("record.unavailable"));
+  }
+  $("record").disabled = true; // the permission prompt can stay open: no second click meanwhile
+  let mic;
+  try {
+    mic = await navigator.mediaDevices.getUserMedia({ audio: true });
+  } catch (error) {
+    const denied = error.name === "NotAllowedError" || error.name === "SecurityError";
+    return showError(t(denied ? "record.denied" : "record.failed"));
+  } finally {
+    $("record").disabled = false;
+  }
+  const type = RECORD_TYPES.find((mime) => MediaRecorder.isTypeSupported(mime));
+  const chunks = [];
+  const active = new MediaRecorder(mic, type ? { mimeType: type } : undefined);
+  active.ondataavailable = (event) => {
+    if (event.data.size) chunks.push(event.data);
+  };
+  active.onstop = () => {
+    for (const track of mic.getTracks()) track.stop();
+    endRecording();
+    if (chunks.length) setFile(recordingFile(chunks, active.mimeType));
+    else showError(t("record.failed"));
+  };
+  active.start();
+  recorder = active;
+  renderRecord();
+  const startedAt = Date.now();
+  $("record-time").textContent = "00:00";
+  $("record-time").hidden = false;
+  recordTimer = setInterval(() => {
+    const seconds = (Date.now() - startedAt) / 1000;
+    $("record-time").textContent = formatTime(seconds).slice(3); // mm:ss: the cap is under an hour
+    if (seconds >= RECORD_MAX_SEC) active.stop();
+  }, RECORD_TICK_MS);
+}
+
+function toggleRecording() {
+  if (recorder) recorder.stop();
+  else startRecording();
+}
+
+// ---------- saved terms ----------
+
+// TRADE-OFF: the dictionary lives in this browser's localStorage (no accounts, ADR 0010); production
+// would keep it per user on the server (upgrade when accounts exist).
+const TERMS_KEY = "hotwordsDictionary";
+const TERMS_MAX = 40;
+let terms = loadTerms();
+
+function loadTerms() {
+  try {
+    const list = JSON.parse(localStorage.getItem(TERMS_KEY));
+    return Array.isArray(list) ? list.filter((term) => typeof term === "string") : [];
+  } catch {
+    // Storage blocked or the value is corrupt: start with an empty dictionary.
+    return [];
+  }
+}
+
+// Splits on commas and newlines, trims, drops case-insensitive repeats, and stops at TERMS_MAX terms
+// or when the ", "-joined text would exceed the field's maxlength (the server's limit).
+function parseTerms(text) {
+  const limit = $("hotwords").maxLength;
+  const seen = new Set();
+  const kept = [];
+  let length = 0;
+  for (const raw of text.split(/[,\n]/)) {
+    const term = raw.trim();
+    if (!term || seen.has(term.toLowerCase())) continue;
+    length += term.length + (kept.length ? 2 : 0);
+    if (kept.length >= TERMS_MAX || (limit > 0 && length > limit)) break;
+    seen.add(term.toLowerCase());
+    kept.push(term);
+  }
+  return kept;
+}
+
+function storeTerms(list) {
+  terms = list;
+  try {
+    localStorage.setItem(TERMS_KEY, JSON.stringify(terms));
+  } catch {
+    // Storage blocked or full: the terms still work until the page closes.
+  }
+  renderTerms();
+}
+
+function renderTerms() {
+  $("terms").replaceChildren(
+    ...terms.map((term) => {
+      const add = el("button", { type: "button", className: "term-text", textContent: term });
+      add.addEventListener("click", () => {
+        $("hotwords").value = parseTerms(`${$("hotwords").value}, ${term}`).join(", ");
+      });
+      add.setAttribute("aria-label", t("terms.add", { term }));
+      const remove = el("button", { type: "button", className: "term-remove" }); // the × is CSS
+      remove.addEventListener("click", () => storeTerms(terms.filter((saved) => saved !== term)));
+      remove.setAttribute("aria-label", t("terms.remove", { term }));
+      return el("li", { className: "term" }, add, remove);
+    }),
+  );
+}
+
 // ---------- recent jobs ----------
 
 // TRADE-OFF: history lives in this browser's localStorage because there are no accounts (ADR 0010:
@@ -681,6 +843,7 @@ function startJob(body, file) {
   player = file.type.startsWith("video/") ? $("video") : $("audio");
   player.src = mediaUrl;
   player.hidden = false;
+  applyRate(); // loading a source resets playbackRate; defaultPlaybackRate survives it
 
   $("job-file").textContent = file.name;
   showJobPanel();
@@ -1094,6 +1257,35 @@ function startTicking() {
   if (frame === null) frame = requestAnimationFrame(tick);
 }
 
+// ---------- playback speed ----------
+
+const RATE_KEY = "playbackRate";
+
+function storedRate() {
+  try {
+    const value = localStorage.getItem(RATE_KEY);
+    if ([...$("speed").options].some((option) => option.value === value)) return value;
+  } catch {
+    // Storage can be blocked: normal speed.
+  }
+  return "1";
+}
+
+// Both players, so whichever one the next job uses already runs at the chosen speed.
+function applyRate() {
+  const rate = Number($("speed").value);
+  for (const id of ["audio", "video"]) $(id).defaultPlaybackRate = $(id).playbackRate = rate;
+}
+
+function setRate() {
+  try {
+    localStorage.setItem(RATE_KEY, $("speed").value);
+  } catch {
+    // Storage blocked: the speed holds until the page closes.
+  }
+  applyRate();
+}
+
 // ---------- keyboard shortcuts ----------
 
 let shortcutsOpener = null;
@@ -1178,6 +1370,18 @@ function wire() {
     if (button) openJob(button.dataset.id);
   });
   setInterval(renderHistory, HISTORY_TICK_MS); // "2 min ago" ages while the page stays open
+
+  $("speed").value = storedRate();
+  $("speed").addEventListener("change", setRate);
+  applyRate();
+
+  $("record-row").hidden = typeof MediaRecorder === "undefined";
+  $("record").addEventListener("click", toggleRecording);
+  $("terms-save").addEventListener("click", () => {
+    storeTerms(parseTerms([...terms, $("hotwords").value].join(",")));
+  });
+  if (!$("hotwords").value) $("hotwords").value = terms.join(", ");
+  renderTerms();
 
   $("file").addEventListener("change", () => setFile(null));
   $("file-remove").addEventListener("click", removeFile);
