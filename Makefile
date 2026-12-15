@@ -1,8 +1,9 @@
 # Every target is also written out in full in the README, for machines without make.
 .DEFAULT_GOAL := help
 UV ?= uv
+MODELS ?= tiny,small
 
-.PHONY: help up down logs test e2e test-long lint fmt docker-build
+.PHONY: help up down logs test e2e test-long lint fmt benchmark preload tradeoffs docker-build
 
 help: ## List targets
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-12s %s\n", $$1, $$2}'
@@ -34,6 +35,15 @@ lint: ## ruff check, ruff format --check, mypy --strict
 fmt: ## Auto-format and auto-fix
 	$(UV) run ruff format .
 	$(UV) run ruff check --fix .
+
+benchmark: ## Load time, RTF and WER on jfk.flac: make benchmark MODELS=tiny,small
+	$(UV) run python -m scripts.benchmark --models $(MODELS)
+
+preload: ## Download the configured models into the Hugging Face cache
+	$(UV) run python -c "from app.config import Settings; from app.engines import build_engine; build_engine(Settings()).load()"
+
+tradeoffs: ## Regenerate the trade-off table in README.md from the TRADE-OFF comments
+	$(UV) run python -m scripts.tradeoffs --update README.md
 
 docker-build: ## Build the image only
 	docker build -t media-transcription-service:latest .
