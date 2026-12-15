@@ -145,12 +145,14 @@ class JobRepository:
 
     def fail_interrupted(self, *, finished_at: datetime) -> list[str]:
         rows = self._execute(
-            "UPDATE jobs SET status = ?, error_code = 'interrupted', "
-            "error_message = 'The service restarted while this file was being transcribed.', "
-            "finished_at = ?, partial_json = NULL WHERE status = ? RETURNING id",
-            (JobStatus.FAILED.value, _ts(finished_at), JobStatus.PROCESSING.value),
+            "SELECT id FROM jobs WHERE status = ?", (JobStatus.PROCESSING.value,)
         ).fetchall()
-        return [row[0] for row in rows]
+        message = "The service restarted while this file was being transcribed."
+        return [
+            row[0]
+            for row in rows
+            if self.fail(row[0], "interrupted", message, finished_at=finished_at)
+        ]
 
     def list_expired(self, finished_before: datetime) -> list[str]:
         rows = self._execute(
