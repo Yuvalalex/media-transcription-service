@@ -42,7 +42,7 @@ New to speech-to-text? Read [Start here](docs/guides/start-here.md) first.
 ## Prerequisites
 
 - Docker with Compose v2 (the `docker compose` command). Nothing else is needed to run the service.
-- About 3 GB of free RAM with the default setup: two int8 `large-v3-turbo` models (general and Hebrew) are loaded at once, about 3 GB resident ([ADR 0013](docs/adr/0013-language-routing.md)). With `HEBREW_MODEL_NAME=` empty it is about 1.5 GB. A 2-hour file needs about 0.5 GB more while it is transcribed (one float32 copy of the audio per running job).
+- About 3 GB of free RAM with the default setup: two int8 `large-v3-turbo` models (general and Hebrew) are loaded at once, about 3 GB resident ([ADR 0013](docs/adr/0013-language-routing.md)). With `HEBREW_MODEL_NAME=` empty it is about 1.5 GB. A 2-hour file needs about 0.5 GB more while it is transcribed (one float32 copy of the audio per running job; reading it peaks at 0.47 GB, measured on Apple M1).
 - About 3.5 GB of free disk for the model download (about 1.6 GB for the general model and as much again for the Hebrew one; about 2 GB with `HEBREW_MODEL_NAME=` empty), plus room for uploads while they run (a 500 MB upload at most, and its WAV).
 - Apple Silicon and other arm64 hosts: the image is built from `python:3.12-slim` and Debian `ffmpeg`, so `docker compose up --build` builds for the host architecture. This has not been verified here on arm64 with the production image; the benchmark numbers below were measured on an Apple M-series CPU with `uv`, not in Docker.
 - For local development only: [uv](https://docs.astral.sh/uv/) and `ffmpeg` (with `ffprobe`) on your `PATH`.
