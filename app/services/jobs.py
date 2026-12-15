@@ -86,6 +86,7 @@ class JobService:
         self._loaded = asyncio.Event()
         self._accepting = False
         self._shutting_down = False
+        self._admission = asyncio.Lock()
 
     # ---- lifecycle -------------------------------------------------------------------------
 
@@ -94,7 +95,7 @@ class JobService:
         await asyncio.to_thread(self.repo.init_schema)
         interrupted = await asyncio.to_thread(self.repo.fail_interrupted, finished_at=self.now())
         for job_id in interrupted:
-            self.files.work_path(job_id).unlink(missing_ok=True)
+            await asyncio.to_thread(self.files.work_path(job_id).unlink, missing_ok=True)
         queued = await asyncio.to_thread(self.repo.list_queued)
         for job_id in queued:
             self._queue.put_nowait(job_id)
@@ -153,6 +154,10 @@ class JobService:
 
     async def submit(self, new: NewJob) -> Job:
         """Insert the job as `queued` (or `completed` from the content cache) and wake a worker."""
+        async with self._admission:  # capacity check and insert must be one step
+            return await self._submit(new)
+
+    async def _submit(self, new: NewJob) -> Job:
         await self.ensure_capacity()
         job_id = str(uuid.uuid4())
         extension = new.media_path.suffix
@@ -187,7 +192,7 @@ class JobService:
         try:
             await asyncio.to_thread(self.repo.insert, job)
         except BaseException:
-            target.unlink(missing_ok=True)
+            await asyncio.to_thread(target.unlink, missing_ok=True)
             raise
         self._queue.put_nowait(job_id)
         log.info("job.queued", job_id=job_id, duration_sec=new.duration_sec,
@@ -211,7 +216,7 @@ class JobService:
             self.repo.transition, job_id, JobStatus.QUEUED, JobStatus.CANCELLED,
             finished_at=self.now(),
         ):  # fmt: skip
-            self.files.delete_job_files(job_id, job.stored_name)
+            await asyncio.to_thread(self.files.delete_job_files, job_id, job.stored_name)
             log.info("job.cancelled", job_id=job_id, while_status="queued")
             return await self.get(job_id)
         # Processing (or picked up while we looked): stop at the next segment boundary.
@@ -227,7 +232,7 @@ class JobService:
         if event is not None:
             event.set()
         await asyncio.to_thread(self.repo.delete, job_id)
-        self.files.delete_job_files(job_id, job.stored_name)
+        await asyncio.to_thread(self.files.delete_job_files, job_id, job.stored_name)
         log.info("job.deleted", job_id=job_id)
 
     async def cleanup_expired(self) -> int:
@@ -237,7 +242,7 @@ class JobService:
             job = await asyncio.to_thread(self.repo.get, job_id)
             await asyncio.to_thread(self.repo.delete, job_id)
             if job is not None:
-                self.files.delete_job_files(job_id, job.stored_name)
+                await asyncio.to_thread(self.files.delete_job_files, job_id, job.stored_name)
         if expired:
             log.info("jobs.expired_deleted", count=len(expired))
         return len(expired)
@@ -297,16 +302,27 @@ class JobService:
                 self._queue.task_done()
 
     async def _run(self, job_id: str) -> None:
-        started_at = self.now()
-        picked = await asyncio.to_thread(
-            self.repo.transition, job_id, JobStatus.QUEUED, JobStatus.PROCESSING,
-            started_at=started_at,
-        )  # fmt: skip
-        if not picked:  # cancelled or deleted while queued
-            return
-        job = await self.get(job_id)
+        # Register the stop event before the transition so a cancel arriving at any later point
+        # finds it. No await between the shutdown check and the registration: `stop()` either
+        # sees this event or we see the flag.
         stop = threading.Event()
         self._stop_events[job_id] = stop
+        if self._shutting_down:  # leave the job `queued` for the next start
+            self._stop_events.pop(job_id, None)
+            return
+        started_at = self.now()
+        try:
+            picked = await asyncio.to_thread(
+                self.repo.transition, job_id, JobStatus.QUEUED, JobStatus.PROCESSING,
+                started_at=started_at,
+            )  # fmt: skip
+            if not picked:  # cancelled or deleted while queued
+                self._stop_events.pop(job_id, None)
+                return
+            job = await self.get(job_id)
+        except BaseException:
+            self._stop_events.pop(job_id, None)
+            raise
         deadline = self.clock.monotonic() + deadline_seconds(job.duration_sec)
         wav = self.files.work_path(job_id)
         media = self.files.uploads_dir / job.stored_name
@@ -347,7 +363,7 @@ class JobService:
             )
         finally:
             self._stop_events.pop(job_id, None)
-            self.files.delete_job_files(job_id, job.stored_name)
+            await asyncio.to_thread(self.files.delete_job_files, job_id, job.stored_name)
 
     async def _finish_stopped(self, job_id: str, stop: threading.Event) -> None:
         if self._shutting_down:

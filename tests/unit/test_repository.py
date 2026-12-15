@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -159,3 +160,34 @@ def test_find_completed_by_content_hash(repo: JobRepository) -> None:
     found = repo.find_completed_by_key("k1")
     assert found is not None
     assert found.id == "a"
+
+
+def test_insert_completed_is_one_statement_and_reads_back_completed(
+    repo: JobRepository, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    transcript = Transcript(
+        language="en", language_probability=0.9, duration=12.5, model="m",
+        routed_by="detected", segments=[Segment(id=0, start=0, end=1, text="hi")],
+    )  # fmt: skip
+    job = _job().model_copy(
+        update={"status": JobStatus.COMPLETED, "transcript": transcript, "cached_from": "src",
+                "started_at": T0, "finished_at": T0, "progress": 1.0, "processing_sec": 0.0}
+    )  # fmt: skip
+    statements: list[str] = []
+    original = repo._execute
+
+    def recording(sql: str, params: tuple[Any, ...] = ()) -> Any:
+        statements.append(sql)
+        return original(sql, params)
+
+    monkeypatch.setattr(repo, "_execute", recording)
+
+    repo.insert_completed(job)
+
+    assert len(statements) == 1  # no window where the row exists half-written
+    stored = repo.get("a")
+    assert stored is not None
+    assert stored.status is JobStatus.COMPLETED
+    assert stored.transcript == transcript
+    assert stored.finished_at == T0
+    assert stored.cached_from == "src"

@@ -62,7 +62,7 @@ class FileStore:
                 await asyncio.to_thread(handle.write, chunk)
         except BaseException:
             await asyncio.to_thread(handle.close)
-            path.unlink(missing_ok=True)
+            await asyncio.to_thread(path.unlink, missing_ok=True)
             raise
         await asyncio.to_thread(handle.close)
         return StoredMedia(path=path, size_bytes=size, sha256=digest.hexdigest())

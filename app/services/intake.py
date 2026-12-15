@@ -79,7 +79,7 @@ class Intake:
                 )
             )
         except BaseException:
-            stored.path.unlink(missing_ok=True)
+            await asyncio.to_thread(stored.path.unlink, missing_ok=True)
             raise
 
     @staticmethod

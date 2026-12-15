@@ -54,14 +54,19 @@ class JobRepository:
 
     def insert_completed(self, job: Job) -> None:
         """A content-cache hit: born `completed`, no transition needed."""
-        self.insert(job)
         assert job.transcript is not None
+        values = job.model_dump(include=set(_COLUMNS))
+        values["status"] = JobStatus.COMPLETED.value
+        values["created_at"] = _ts(job.created_at)
+        columns = (*_COLUMNS, "result_json", "progress", "started_at", "finished_at",
+                   "processing_sec")  # fmt: skip
+        params = (*(values[c] for c in _COLUMNS), job.transcript.model_dump_json(exclude={"text"}),
+                  1, _ts(job.started_at), _ts(job.finished_at), 0)  # fmt: skip
+        placeholders = ", ".join("?" for _ in columns)
         self._execute(
-            "UPDATE jobs SET status = ?, result_json = ?, progress = 1, started_at = ?, "
-            "finished_at = ?, processing_sec = 0 WHERE id = ?",
-            (JobStatus.COMPLETED.value, job.transcript.model_dump_json(exclude={"text"}),
-             _ts(job.started_at), _ts(job.finished_at), job.id),
-        )  # fmt: skip
+            f"INSERT INTO jobs ({', '.join(columns)}) VALUES ({placeholders})",  # noqa: S608
+            params,
+        )
 
     def get(self, job_id: str) -> Job | None:
         rows = self._execute("SELECT * FROM jobs WHERE id = ?", (job_id,)).fetchall()

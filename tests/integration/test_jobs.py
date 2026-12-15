@@ -298,3 +298,58 @@ async def test_changed_cache_key_field_misses_the_cache(  # type: ignore[no-unty
     done = await wait_for(second_service, second.id, JobStatus.COMPLETED)
     assert done.cached_from is None
     assert len(second_service.engine.calls) == 1
+
+
+async def test_cancel_in_the_pickup_gap_still_cancels(make_service, tone, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    service = await make_service(FakeEngine(load_delay=0.3), start=False)
+    await service.start()  # jobs wait while the model loads
+    job = await submit(service, tone)
+    original_get = service.get
+    fired = False
+
+    async def get_then_cancel_once(job_id: str) -> Job:
+        nonlocal fired
+        result: Job = await original_get(job_id)
+        if not fired and result.status is JobStatus.PROCESSING:
+            fired = True  # the worker has transitioned but not yet registered anything
+            await service.cancel(job_id)
+        return result
+
+    monkeypatch.setattr(service, "get", get_then_cancel_once)
+
+    done = await wait_for(service, job.id, JobStatus.CANCELLED, JobStatus.COMPLETED)
+
+    assert fired
+    assert done.status is JobStatus.CANCELLED
+
+
+async def test_stop_leaves_waiting_jobs_queued(make_service, tone, settings) -> None:  # type: ignore[no-untyped-def]
+    service = await make_service(FakeEngine(segment_count=50, delay=0.02))
+    first = await submit(service, tone)
+    second = await submit(service, tone, sha256="other")
+    await wait_for(service, first.id, JobStatus.PROCESSING)
+
+    await service.stop(grace=1)
+
+    repo = JobRepository(settings.db_path)
+    waiting = repo.get(second.id)
+    assert waiting is not None
+    assert waiting.status is JobStatus.QUEUED
+
+
+async def test_concurrent_submits_cannot_exceed_queue_size(make_service, tone, tmp_path) -> None:  # type: ignore[no-untyped-def]
+    service = await make_service(FakeEngine(load_delay=2), start=False, max_queue_size=1)
+    await service.start()
+
+    def new_job(name: str) -> NewJob:
+        path = service.files.media_path(name, ".wav")
+        path.write_bytes(tone.read_bytes())
+        return NewJob(media_path=path, filename="t.wav", size_bytes=1, duration_sec=3.0,
+                      sha256=name)  # fmt: skip
+
+    results = await asyncio.gather(
+        service.submit(new_job("a")), service.submit(new_job("b")), return_exceptions=True
+    )
+
+    assert sum(isinstance(r, QueueFull) for r in results) == 1
+    assert sum(isinstance(r, Job) for r in results) == 1
