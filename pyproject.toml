@@ -25,6 +25,7 @@ dev = [
     "pytest-asyncio>=1.5.0",
     "pytest-cov>=7.1.0",
     "ruff>=0.17.7",
+    "whisper-normalizer>=1.0.1",
 ]
 
 [tool.ruff]
@@ -51,7 +52,7 @@ plugins = ["pydantic.mypy"]
 files = ["app", "tests", "scripts"]
 
 [[tool.mypy.overrides]]
-module = ["faster_whisper.*", "ctranslate2.*", "jiwer.*", "av.*"]
+module = ["faster_whisper.*", "ctranslate2.*", "jiwer.*", "av.*", "whisper_normalizer.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]
