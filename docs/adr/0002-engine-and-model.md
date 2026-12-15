@@ -1,6 +1,6 @@
 # 0002. faster-whisper, large-v3-turbo, int8 on CPU
 
-Status: Accepted (2026-12-15)
+Status: Accepted (2026-12-15). Partially superseded by [0013](0013-language-routing.md) (Hebrew routing) and [0014](0014-decoding-profile.md) (decoding settings).
 
 ## Context
 The assignment requires an open-source model from Hugging Face. The reviewer's machine is unknown and probably has no GPU. Yuval also wants good Hebrew.

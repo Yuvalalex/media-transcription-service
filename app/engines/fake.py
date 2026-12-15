@@ -1,0 +1,88 @@
+"""Deterministic engine for tests and local UI work: no model, no download."""
+
+from __future__ import annotations
+
+import time
+from pathlib import Path
+
+from app.domain.models import Segment, Transcript, Word
+from app.engines.base import OnSegment, ShouldStop, TranscriptionStopped
+
+
+class FakeEngine:
+    def __init__(
+        self,
+        model_name: str = "fake",
+        *,
+        segment_count: int = 3,
+        segment_seconds: float = 1.0,
+        delay: float = 0.0,
+        detected: tuple[str, float] = ("en", 0.99),
+        load_error: Exception | None = None,
+        transcribe_error: Exception | None = None,
+        load_delay: float = 0.0,
+    ) -> None:
+        self.model_name = model_name
+        self.segment_count = segment_count
+        self.segment_seconds = segment_seconds
+        self.delay = delay
+        self.detected = detected
+        self.load_error = load_error
+        self.transcribe_error = transcribe_error
+        self.load_delay = load_delay
+        self.loaded = False
+        self.calls: list[tuple[str | None, str | None]] = []
+        self.detect_calls = 0
+
+    @property
+    def model_names(self) -> list[str]:
+        return [self.model_name]
+
+    def load(self) -> None:
+        time.sleep(self.load_delay)
+        if self.load_error is not None:
+            raise self.load_error
+        self.loaded = True
+
+    def detect_language(self, audio: Path) -> tuple[str, float]:
+        self.detect_calls += 1
+        return self.detected
+
+    def transcribe(
+        self,
+        audio: Path,
+        language: str | None,
+        on_segment: OnSegment,
+        should_stop: ShouldStop,
+        *,
+        hotwords: str | None = None,
+    ) -> Transcript:
+        assert self.loaded, "load() must run before transcribe()"
+        self.calls.append((language, hotwords))
+        if self.transcribe_error is not None:
+            raise self.transcribe_error
+        segments: list[Segment] = []
+        for index in range(self.segment_count):
+            time.sleep(self.delay)
+            start = index * self.segment_seconds
+            end = start + self.segment_seconds
+            segment = Segment(
+                id=index,
+                start=start,
+                end=end,
+                text=f"Segment {index + 1}.",
+                avg_logprob=-0.2,
+                words=[Word(word=f" Segment {index + 1}.", start=start, end=end, probability=0.9)],
+            )
+            segments.append(segment)
+            on_segment(segment)
+            if should_stop():
+                raise TranscriptionStopped
+        return Transcript(
+            language=language or self.detected[0],
+            language_probability=1.0 if language else self.detected[1],
+            duration=self.segment_count * self.segment_seconds,
+            model=self.model_name,
+            routed_by="requested" if language else "detected",
+            segments=segments,
+        )

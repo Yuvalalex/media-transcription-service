@@ -22,11 +22,19 @@ The domain language of this service. Use these words in code, tests, logs and do
 
 **Engine**: the module that turns normalized audio into segments. Interface: `load()` and `transcribe(path, language, on_segment, should_stop)`. Adapters: `FasterWhisperEngine`, `FakeEngine`.
 
+**Routing**: choosing which model transcribes a job by its language (ADR 0013): Hebrew goes to the Hebrew model, every other language to the general model. Done by `RoutingEngine`. `routed_by` records whether the language was `detected` or `requested`.
+
+**Language detection**: the general model reading the first 30 s of speech and naming its language and probability. Runs only when the job has no requested language.
+
+**Segment flag**: a review hint on a segment, never a deletion (ADR 0014): `possible_hallucination` or `low_confidence`. _Avoid_: error, warning.
+
+**Hotwords**: names and terms the user supplies at upload to bias recognition (faster-whisper `hotwords`). Shown in the UI as "names and terms". _Avoid_: vocabulary, glossary.
+
 **Model**: the Whisper weights an engine loads, named by `MODEL_NAME` (a faster-whisper alias or an HF repo, for example `ivrit-ai/whisper-large-v3-turbo-ct2`).
 
-**Segment**: one timed piece of transcript text with `start`, `end`, `text` (and later words and confidence). Empty-text segments are dropped.
+**Segment**: one timed piece of transcript text with `start`, `end`, `text`, per-word timings and probabilities, decoding scores and **segment flags**. Empty-text segments are dropped.
 
-**Transcript**: the result of a completed job: detected language, language probability, model name, full text and segments. Stored as `result_json`.
+**Transcript**: the result of a completed job: language, language probability, `routed_by`, the model that ran, duration, full text and segments. Stored as `result_json`; its JSON shape follows OpenAI's `verbose_json`.
 
 **Export format**: a rendering of a transcript for download: `txt`, `srt`, `vtt` (and `json` if approved). Pure functions in `domain/formats.py`.
 
