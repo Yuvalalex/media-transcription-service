@@ -18,7 +18,7 @@ The domain language of this service. Use these words in code, tests, logs and do
 
 **Probe**: running `ffprobe` on the media file to read its duration and confirm it has an audio stream.
 
-**Normalized audio**: the 16 kHz mono WAV, loudness-levelled with `dynaudnorm` (ADR 0019), that ffmpeg produces from the media file under `DATA_DIR/work`. The engine only ever reads this. Its recipe is named by `AUDIO_PIPELINE` and is part of the `content_key`.
+**Normalized audio**: the 16 kHz mono WAV, level untouched (ADR 0019 amendment), that ffmpeg produces from the media file under `DATA_DIR/work`. The engine only ever reads this. Its recipe is named by `AUDIO_PIPELINE` and is part of the `content_key`.
 
 **Watch**: following one job as it changes, from `JobService.watch` to the `/events` stream (ADR 0019). A watcher is woken by the engine thread on each segment. _Avoid_: subscribe, listen.
 
