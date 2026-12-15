@@ -22,4 +22,4 @@ Everything runs locally, so there are no quotas or HTTP 429s. The breaker's loca
 - `condition_on_previous_text` was already off (ADR 0014), so windows lose no context the old path used.
 - Memory: a strong model adds ~1.5 GB int8. It is off unless `STRONG_MODEL_NAME` / `HEBREW_STRONG_MODEL_NAME` are set.
 - Window 0 still pays one 30 s encoder pass (Whisper pads every window to 30 s), so first words on CPU take a few seconds, not milliseconds. The README reports the measured number.
-- The live UI still polls (ADR 0017); first words reach the page within one poll interval of being produced.
+- Live segments reach the page over the events stream (ADR 0019) as each window is flushed, so the first window's text shows as soon as it is decoded.

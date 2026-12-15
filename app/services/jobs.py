@@ -8,11 +8,13 @@ and the content cache. Nothing outside this module touches a running job.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import threading
 import time
 import uuid
 from collections import Counter
+from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -28,7 +30,7 @@ from app.engines.routing import RoutingEngine
 from app.errors import Conflict, MediaUnreadable, ModelUnavailable, NotFound, QueueFull
 from app.logging import get_logger
 from app.services.clock import Clock, system_clock
-from app.services.media import Media
+from app.services.media import AUDIO_PIPELINE, Media
 from app.storage.files import FileStore
 from app.storage.repository import JobRepository
 
@@ -36,6 +38,7 @@ log = get_logger("app.jobs")
 
 PROGRESS_INTERVAL_SEC = 1.0
 PROGRESS_SEGMENTS_PER_SEC = 250  # beyond this many segments the write interval grows linearly
+WATCH_TICK_SEC = 1.0  # a watcher refreshes at least this often, whether or not it was woken
 CLEANUP_INTERVAL_SEC = 3600.0
 DEADLINE_FACTOR = 3.0
 DEADLINE_FLOOR_SEC = 300.0
@@ -87,6 +90,8 @@ class JobService:
         self._queue: asyncio.Queue[str] = asyncio.Queue()  # unbounded: SQLite is the truth
         self._stop_events: dict[str, threading.Event] = {}
         self._tasks: list[asyncio.Task[None]] = []
+        self._trackers: dict[str, _ProgressTracker] = {}  # running jobs: segments in memory
+        self._watchers: dict[str, set[asyncio.Event]] = {}  # one wake-up event per `watch`
         self._model_state: ModelState = "loading"
         self._loaded = asyncio.Event()
         self._downloaded_mb = 0  # latest heartbeat value, read by /ready without IO
@@ -229,6 +234,53 @@ class JobService:
     async def queue_position(self, job_id: str) -> int | None:
         return await asyncio.to_thread(self.repo.queue_position, job_id)
 
+    async def watch(self, job_id: str) -> AsyncIterator[Job]:
+        """Yield a snapshot of the job whenever it changes, ending after a terminal one (ADR 0019).
+
+        While `processing` the partial segments come from the running tracker, not the throttled
+        SQLite copy, so a segment is visible as soon as the engine emits it. Raises `NotFound`
+        before the first snapshot if the job is unknown; ends quietly if it is deleted later.
+        """
+        wake = asyncio.Event()
+        self._watchers.setdefault(job_id, set()).add(wake)  # subscribe before the first read
+        last: tuple[object, ...] | None = None
+        try:
+            while True:
+                wake.clear()
+                try:
+                    job = await self.get(job_id)
+                except NotFound:
+                    if last is None:
+                        raise
+                    return  # deleted mid-watch
+                tracker = self._trackers.get(job_id)
+                if job.status is JobStatus.PROCESSING and tracker is not None:
+                    segments = list(tracker.segments)
+                    job = job.model_copy(
+                        update={"progress": tracker.progress, "partial_segments": segments}
+                    )
+                queued = job.status is JobStatus.QUEUED
+                position = await self.queue_position(job_id) if queued else None
+                state = (job.status, job.progress, len(job.partial_segments), job.error_code,
+                         position)  # fmt: skip
+                if state != last:
+                    last = state
+                    yield job
+                if job.is_terminal:
+                    return
+                # The timeout is the periodic refresh (queue position, anything missed).
+                with contextlib.suppress(TimeoutError):
+                    await asyncio.wait_for(wake.wait(), WATCH_TICK_SEC)
+        finally:
+            watchers = self._watchers.get(job_id, set())
+            watchers.discard(wake)
+            if not watchers:
+                self._watchers.pop(job_id, None)
+
+    def _notify(self, job_id: str) -> None:
+        for wake in self._watchers.get(job_id, ()):
+            wake.set()
+
     async def cancel(self, job_id: str) -> Job:
         job = await self.get(job_id)
         if job.is_terminal:
@@ -238,6 +290,7 @@ class JobService:
             finished_at=self.now(),
         ):  # fmt: skip
             await asyncio.to_thread(self.files.delete_job_files, job_id, job.stored_name)
+            self._notify(job_id)
             log.info("job.cancelled", job_id=job_id, while_status="queued")
             return await self.get(job_id)
         # Processing (or picked up while we looked): stop at the next segment boundary.
@@ -254,6 +307,7 @@ class JobService:
             event.set()
         await asyncio.to_thread(self.repo.delete, job_id)
         await asyncio.to_thread(self.files.delete_job_files, job_id, job.stored_name)
+        self._notify(job_id)
         log.info("job.deleted", job_id=job_id)
 
     async def cleanup_expired(self) -> int:
@@ -284,6 +338,7 @@ class JobService:
             new.hotwords or "",
             str(self.settings.beam_size),
             str(self.settings.batch_size),
+            AUDIO_PIPELINE,
             # ADR 0020: these change which window a model sees or whether the strong one runs.
             str(self.settings.escalate_below),
             str(self.settings.window_sec),
@@ -367,7 +422,13 @@ class JobService:
         deadline = self.clock.monotonic() + deadline_seconds(job.duration_sec)
         wav = self.files.work_path(job_id)
         media = self.files.media_path(job_id, Path(job.stored_name).suffix)
-        tracker = _ProgressTracker(self.repo, self.clock, job_id, job.duration_sec)
+        loop = asyncio.get_running_loop()  # the engine thread wakes watchers through it
+        tracker = _ProgressTracker(
+            self.repo, self.clock, job_id, job.duration_sec,
+            lambda: loop.call_soon_threadsafe(self._notify, job_id),
+        )  # fmt: skip
+        self._trackers[job_id] = tracker
+        self._notify(job_id)  # picked up
         began = tracker.began
         try:
             await asyncio.to_thread(self.media.to_wav16k_mono, media, wav, job.duration_sec)
@@ -408,6 +469,8 @@ class JobService:
             )
         finally:
             self._stop_events.pop(job_id, None)
+            self._trackers.pop(job_id, None)  # after the terminal write: watchers read it next
+            self._notify(job_id)
             await asyncio.to_thread(self.files.delete_job_files, job_id, job.stored_name)
 
     async def _finish_stopped(self, job_id: str, stop: threading.Event) -> None:
@@ -446,12 +509,21 @@ def _with_metrics(transcript: Transcript, first_segment_sec: float | None) -> Tr
 class _ProgressTracker:
     """Runs in the engine thread: collects segments, writes progress at most once per second."""
 
-    def __init__(self, repo: JobRepository, clock: Clock, job_id: str, duration: float) -> None:
+    def __init__(
+        self,
+        repo: JobRepository,
+        clock: Clock,
+        job_id: str,
+        duration: float,
+        notify: Callable[[], object],
+    ) -> None:
         self.repo = repo
         self.clock = clock
         self.job_id = job_id
         self.duration = duration
+        self.notify = notify  # wakes `watch` on the event loop; called from the engine thread
         self.segments: list[Segment] = []
+        self.progress = 0.0
         self.began = time.perf_counter()
         self.first_segment_sec: float | None = None
         self._last_write = float("-inf")
@@ -460,6 +532,8 @@ class _ProgressTracker:
         if self.first_segment_sec is None:
             self.first_segment_sec = round(time.perf_counter() - self.began, 3)
         self.segments.append(segment)
+        self.progress = segment.end / self.duration if self.duration else 0.0
+        self.notify()
         now = self.clock.monotonic()
         # TRADE-OFF: the whole partial transcript is rewritten on each write, so the interval
         # grows with the segment count; production would append only new segments (upgrade
@@ -467,5 +541,4 @@ class _ProgressTracker:
         interval = PROGRESS_INTERVAL_SEC * max(1.0, len(self.segments) / PROGRESS_SEGMENTS_PER_SEC)
         if now - self._last_write >= interval:
             self._last_write = now
-            progress = segment.end / self.duration if self.duration else 0.0
-            self.repo.update_progress(self.job_id, progress, self.segments)
+            self.repo.update_progress(self.job_id, self.progress, self.segments)

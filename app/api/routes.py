@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Annotated, Literal
 from urllib.parse import quote
 
 from fastapi import APIRouter, File, Form, Query, Request, Response, UploadFile, status
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 
 from app.api.schemas import API, ConfigOut, JobOut, LimitsOut, ModelsOut, ReadyOut
 from app.config import ALLOWED_EXTENSIONS, Settings
@@ -27,6 +28,7 @@ api = APIRouter(prefix=API, tags=["transcriptions"])
 
 STATIC_DIR = Path(__file__).resolve().parents[1] / "static"
 CHUNK = 1024 * 1024
+KEEP_ALIVE_SEC = 15.0
 ExportFormat = Literal["txt", "srt", "vtt", "json"]
 
 
@@ -104,8 +106,6 @@ async def create_transcription(
     return await _job_out(_jobs(request), job.id)
 
 
-# TRADE-OFF: the UI polls and `segments_from` trims the payload; production would push segments
-# with server-sent events (upgrade when many viewers watch long jobs).
 @api.get("/transcriptions/{job_id}", response_model=JobOut, summary="Job status and transcript")
 async def get_transcription(
     request: Request,
@@ -115,6 +115,53 @@ async def get_transcription(
     ] = 0,
 ) -> JobOut:
     return await _job_out(_jobs(request), job_id, segments_from)
+
+
+# TRADE-OFF: one open connection per viewer, fanned out in this process only (ADR 0019);
+# production would publish job changes through a broker so any worker process can serve them
+# (upgrade when the service runs more than one process).
+@api.get(
+    "/transcriptions/{job_id}/events",
+    summary="Server-sent events: the job as it changes, until it is terminal",
+    response_class=StreamingResponse,
+    responses={200: {"content": {"text/event-stream": {}}}},
+)
+async def watch_transcription(
+    request: Request,
+    job_id: str,
+    segments_from: Annotated[
+        int, Query(ge=0, description="Skip the first N partial segments the client already has")
+    ] = 0,
+) -> StreamingResponse:
+    jobs = _jobs(request)
+    await jobs.get(job_id)  # unknown id: the 404 envelope, before any stream starts
+    return StreamingResponse(
+        _events(jobs, job_id, segments_from),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+async def _events(jobs: JobService, job_id: str, cursor: int) -> AsyncIterator[str]:
+    watcher = jobs.watch(job_id)
+    pending = asyncio.ensure_future(anext(watcher))
+    try:
+        while True:
+            done, _ = await asyncio.wait({pending}, timeout=KEEP_ALIVE_SEC)
+            if not done:  # idle: keep proxies from closing the connection
+                yield ": keep-alive\n\n"
+                continue
+            try:
+                job = pending.result()
+            except StopAsyncIteration:
+                return
+            position = await jobs.queue_position(job_id) if job.status is JobStatus.QUEUED else None
+            yield f"data: {JobOut.from_job(job, position, cursor).model_dump_json()}\n\n"
+            if job.status is JobStatus.PROCESSING:
+                cursor = max(cursor, len(job.partial_segments))
+            pending = asyncio.ensure_future(anext(watcher))
+    finally:
+        pending.cancel()  # a disconnect lands here; cancelling closes the watcher too
 
 
 @api.get(

@@ -7,6 +7,8 @@ Extends [0008](0008-plain-html-ui.md): still three static files, no framework, n
 ## Context
 The engine already returns word timings and probabilities, and `JobService` already stores `partial_segments` while a job runs. The UI showed them as one grey paragraph, highlighted only whole segments, and set `dir="auto"` per line.
 
+> Amendment (2026-12-15): decision 2's "polling stays" is superseded by [0019](0019-live-segments-over-sse.md). The UI now streams over server-sent events and polls only as a fallback; `segments_from` on the GET is unchanged.
+
 ## Decision
 1. **Live segments.** While a job is `processing` the UI renders `partial_segments` as the same clickable segment list the finished transcript uses, and appends new ones as they arrive. The player is ready as soon as the upload is accepted (the file is local).
 2. **Incremental poll.** `GET /api/v1/transcriptions/{id}?segments_from=N` returns only `partial_segments[N:]`, so a 2-hour file does not resend every segment each second. Polling stays; the UI polls every 1 s while processing and every 2 s while queued.

@@ -135,3 +135,24 @@ def test_a_finished_job_shows_one_speed_line_and_the_model_of_each_segment(
     expect(page.locator("#speed")).to_contain_text("first words in")
     expect(page.locator("#speed")).to_contain_text("models: fake")
     expect(page.locator("#segments .segment").first).to_have_attribute("title", "Model: fake")
+
+
+def test_live_segments_arrive_over_the_events_stream(page: Page, tmp_path: Path) -> None:
+    requested: list[str] = []
+    page.on("request", lambda request: requested.append(request.url))
+
+    transcribe(page, tone(tmp_path / "streamed.wav", seconds=7))
+    expect(page.locator("#segments .segment").nth(1)).to_be_visible()
+    expect(page.locator("#job-status")).to_have_text("Done")
+
+    assert any("/events?segments_from=" in url for url in requested)
+    polls = [url for url in requested if "/transcriptions/" in url and "segments_from" in url]
+    assert not any("/events" not in url for url in polls)  # no polling while the stream is up
+    expect(page.locator("#segments .segment")).to_have_count(SEGMENTS)
+
+
+def test_context_field_is_labelled_for_names_and_terms(page: Page) -> None:
+    expect(page.locator("label[for=hotwords]")).to_have_text("Context / special words (optional)")
+    expect(page.locator("#hotwords")).to_have_attribute(
+        "placeholder", "Names, acronyms and terms, e.g. Verbatim, GIS, ArcGIS"
+    )
