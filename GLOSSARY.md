@@ -1,0 +1,43 @@
+# Glossary
+
+The domain language of this service. Use these words in code, tests, logs and docs.
+
+**Media file**: the audio or video file a user uploads. Stored on disk as `{job_id}{ext}` and deleted when processing ends. _Avoid_: upload (that is the HTTP action), input.
+
+**Job**: one request to transcribe one media file. A row in the `jobs` table, identified by a UUID4 that also acts as its access key. _Avoid_: task, request.
+
+**Job status**: one of `queued`, `processing`, `completed`, `failed`, `cancelled`. The last three are **terminal**: a job never leaves them.
+
+**Transition**: a change of job status, applied only through `JobRepository.transition(id, from, to)`, which succeeds for exactly one caller when two race.
+
+**Intake**: everything that happens inside the upload request, cheapest check first: size limit, rate limit, extension and language, queue admission, saving the media file, probing it, inserting the job as `queued`. Ends with `202` or an error, never with a half-created job.
+
+**Admission**: the intake check that the queue has room: the count of `queued` jobs in SQLite is below `MAX_QUEUE_SIZE`. Not the size of the in-memory queue.
+
+**Probe**: running `ffprobe` on the media file to read its duration and confirm it has an audio stream.
+
+**Normalized audio**: the 16 kHz mono WAV that ffmpeg produces from the media file under `DATA_DIR/work`. The engine only ever reads this.
+
+**Engine**: the module that turns normalized audio into segments. Interface: `load()` and `transcribe(path, language, on_segment, should_stop)`. Adapters: `FasterWhisperEngine`, `FakeEngine`.
+
+**Model**: the Whisper weights an engine loads, named by `MODEL_NAME` (a faster-whisper alias or an HF repo, for example `ivrit-ai/whisper-large-v3-turbo-ct2`).
+
+**Segment**: one timed piece of transcript text with `start`, `end`, `text` (and later words and confidence). Empty-text segments are dropped.
+
+**Transcript**: the result of a completed job: detected language, language probability, model name, full text and segments. Stored as `result_json`.
+
+**Export format**: a rendering of a transcript for download: `txt`, `srt`, `vtt` (and `json` if approved). Pure functions in `domain/formats.py`.
+
+**Worker**: a background asyncio task that takes job ids from the queue and runs one job at a time. `WORKER_CONCURRENCY` workers share one loaded model.
+
+**Cancellation**: a user asking to stop a job. A `queued` job becomes `cancelled` at once; a `processing` job stops at the next segment boundary.
+
+**Deadline**: the latest time a job may finish: `duration × 3 + 300` seconds after it starts. Past it the job fails with `timeout`.
+
+**Interrupted**: the failure code for a job that was `processing` when the process restarted.
+
+**Ready**: the service has loaded its model and has at least 1 GB free disk. `/ready` reports it; `/health` only reports that the process is alive.
+
+**RTF (real-time factor)**: processing time divided by audio duration. Below 1 means faster than real time.
+
+**WER (word error rate)**: the benchmark's accuracy measure against a reference transcript, computed with `jiwer`.
