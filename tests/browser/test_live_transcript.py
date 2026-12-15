@@ -57,6 +57,7 @@ def base_url(tmp_path_factory: pytest.TempPathFactory) -> Iterator[str]:
             if httpx.get(f"{url}/ready").status_code == 200:
                 break
         except httpx.TransportError:
+            # The server thread is still binding the port: retry until the deadline.
             pass
         time.sleep(0.05)
     else:
