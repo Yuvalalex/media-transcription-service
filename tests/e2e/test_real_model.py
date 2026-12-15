@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pytest
@@ -54,7 +55,8 @@ def test_three_minutes_crosses_whisper_windows(engine: RoutingEngine, tmp_path: 
 
     transcript = engine.transcribe(wav, "en", on_segment, lambda: False)
 
-    assert transcript.text.lower().count("ask not") == 8
+    # tiny's temperature fallback sometimes hears "asked not": the claim is 8 repetitions.
+    assert len(re.findall(r"\bask(?:ed)? not\b", transcript.text.lower())) == 8
     starts = [s.start for s in transcript.segments]
     assert starts == sorted(starts)
     # The file ends with 10 s of silence, so the last segment ends about 10 s before the end.
@@ -63,7 +65,7 @@ def test_three_minutes_crosses_whisper_windows(engine: RoutingEngine, tmp_path: 
     period = Media().probe(fx.JFK).duration + 10.0
     # "ask" is said twice per repetition ("ask not ... ask what"): take the first of each pair.
     words = [w for s in transcript.segments for w in s.words]
-    asks = [w.start for w in words if w.word.strip(" ,.").lower() == "ask"][::2]
+    asks = [w.start for w in words if w.word.strip(" ,.").lower() in {"ask", "asked"}][::2]
     assert len(asks) == 8
     for k, start in enumerate(asks):
         assert start == pytest.approx(asks[0] + k * period, abs=1.0)

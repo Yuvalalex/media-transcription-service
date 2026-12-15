@@ -23,7 +23,7 @@ logs: ## Follow service logs
 test: ## Unit + integration tests with the fake engine, coverage gate 80%
 	$(UV) run pytest --cov --cov-report=term --cov-report=xml --cov-fail-under=80
 
-e2e: ## End-to-end with the real tiny model (downloads it once)
+e2e: ## End-to-end with the real tiny model and a Hebrew FLEURS clip on the ivrit-ai model (downloads ~1.6 GB once)
 	$(UV) run pytest -m e2e -o addopts=-ra
 
 browser: ## Drive the UI in headless Chromium (first: uv run playwright install chromium)
