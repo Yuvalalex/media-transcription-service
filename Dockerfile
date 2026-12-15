@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1.7
 # ---- build stage: resolve and install locked dependencies into /app/.venv ----
-FROM python:3.12-slim AS build
+FROM python:3.15-slim AS build
 COPY --from=ghcr.io/astral-sh/uv:0.13.9 /uv /usr/local/bin/uv
 ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy UV_PYTHON_DOWNLOADS=never
 WORKDIR /app
@@ -9,7 +9,7 @@ RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --frozen --no-dev --no-install-project
 
 # ---- final stage: runtime only, ffmpeg, non-root ----
-FROM python:3.12-slim
+FROM python:3.15-slim
 # Upgrade first so fixed Debian security patches land even before the base tag is rebuilt.
 # hadolint ignore=DL3008,DL3005
 RUN apt-get update \
