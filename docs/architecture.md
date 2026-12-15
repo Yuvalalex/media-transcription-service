@@ -20,7 +20,7 @@ app/
                      routing.py (RoutingEngine: Hebrew model or general model, ADR 0013)
   domain/            pure: models.py (job status, transcript), formats.py (TXT, SRT, VTT, JSON),
                      languages.py, quality.py (segment flags, ADR 0014)
-  static/            index.html, app.js, styles.css
+  static/            index.html, styles.css, main.js + ES modules (docs/guides/ui.md)
 scripts/             transcribe_file.py (engine without the server), benchmark.py,
                      wer_metrics.py, tradeoffs.py
 ```
