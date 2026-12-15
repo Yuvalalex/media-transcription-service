@@ -77,9 +77,6 @@ jobs:
       - uses: hadolint/hadolint-action@v3.5.0
         with:
           dockerfile: Dockerfile
-      - uses: hadolint/hadolint-action@v3.5.0
-        with:
-          dockerfile: deploy/hf-space/Dockerfile
 
   docker:
     name: Docker build, smoke test and Trivy scan
@@ -94,14 +91,6 @@ jobs:
           tags: media-transcription-service:ci
           cache-from: type=gha
           cache-to: type=gha,mode=max
-      - name: Build the Hugging Face Space image (no push)
-        uses: docker/build-push-action@v7
-        with:
-          context: .
-          file: deploy/hf-space/Dockerfile
-          push: false
-          cache-from: type=gha,scope=hf-space
-          cache-to: type=gha,mode=max,scope=hf-space
       - name: Smoke test /health and /ready (tiny model)
         run: |
           # HEBREW_MODEL_NAME= turns Hebrew routing off (ADR 0013) so only the tiny model downloads.
