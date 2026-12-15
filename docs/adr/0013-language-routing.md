@@ -3,7 +3,7 @@
 Status: Accepted (2026-12-15). Partially supersedes [0002](0002-engine-and-model.md): ivrit-ai is no longer env-only, it is the default Hebrew model.
 
 ## Context
-Plan decision 12 (Yuval's call): a Hebrew recording should get ivrit-ai's Hebrew fine-tune, and every other language should get the general `large-v3-turbo`. ivrit-ai's model is tuned for Hebrew and is not trusted to detect other languages, so the general model must decide the language.
+Plan decision 12: a Hebrew recording should get ivrit-ai's Hebrew fine-tune, and every other language should get the general `large-v3-turbo`. ivrit-ai's model is tuned for Hebrew and is not trusted to detect other languages, so the general model must decide the language.
 
 ## Decision
 - `engines/routing.py` holds `RoutingEngine`, a third adapter of the `Engine` contract that wraps two engines: `general` and `hebrew`.
@@ -17,5 +17,5 @@ Plan decision 12 (Yuval's call): a Hebrew recording should get ivrit-ai's Hebrew
 ## Consequences
 - Memory: two int8 turbo models are about 3 GB resident instead of 1.5 GB. The README lists it and `HEBREW_MODEL_NAME=""` halves it.
 - Detection costs one extra encoder pass on 30 s of audio, small next to transcription.
-- A mixed recording is routed by its first 30 s of speech. Per-segment language switching (plan idea "Hebrew and English in one sentence") was dropped by Yuval.
+- A mixed recording is routed by its first 30 s of speech. Per-segment language switching (plan idea "Hebrew and English in one sentence") was dropped.
 - The benchmark measures ivrit-ai and turbo on Hebrew so the README can show whether routing is worth the memory.

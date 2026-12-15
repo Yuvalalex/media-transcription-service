@@ -26,6 +26,8 @@ jobs:
       - run: uv run ruff check .
       - run: uv run ruff format --check .
       - run: uv run mypy
+      - name: README trade-off table matches the TRADE-OFF comments
+        run: uv run python -m scripts.tradeoffs --update README.md && git diff --exit-code README.md
 
   tests:
     name: Unit and integration tests

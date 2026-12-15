@@ -1,4 +1,4 @@
-"""Print the `# TRADE-OFF:` comments under app/ (and the Dockerfile) as a markdown table.
+"""Print the `TRADE-OFF:` comments (`#` in Python and the Dockerfile, `//` in the UI) as a table.
 
 uv run python -m scripts.tradeoffs               # print
 uv run python -m scripts.tradeoffs --update README.md   # rewrite the marked block in place
@@ -12,13 +12,14 @@ from pathlib import Path
 
 ROOT = Path(__file__).parent.parent
 BEGIN, END = "<!-- tradeoffs:begin -->", "<!-- tradeoffs:end -->"
-MARK = re.compile(r"#\s*TRADE-OFF:\s*(.*)")
-CONTINUATION = re.compile(r"\s*#\s?(.*)")
+MARK = re.compile(r"(?:#|//)\s*TRADE-OFF:\s*(.*)")
+CONTINUATION = re.compile(r"\s*(?:#|//)\s?(.*)")
 
 
 def collect() -> list[tuple[str, str]]:
     """(`path:line`, text) per marker; a marker continues over the comment lines right below."""
-    files = [*sorted((ROOT / "app").rglob("*.py")), ROOT / "Dockerfile"]
+    app = ROOT / "app"
+    files = [*sorted([*app.rglob("*.py"), *app.rglob("*.js")]), ROOT / "Dockerfile"]
     rows = []
     for path in files:
         lines = path.read_text().splitlines()

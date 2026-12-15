@@ -12,3 +12,5 @@ htmlcov/
 benchmarks/results/
 .DS_Store
 demo-assets/
+.claude/
+CLAUDE.local.md
