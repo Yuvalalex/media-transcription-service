@@ -52,11 +52,14 @@ h2 { font-size: 1.05rem; font-weight: 650; }
 .brand { display: flex; align-items: center; gap: .5rem; font-size: 1.25rem; font-weight: 700; }
 .mark { inline-size: 1.5rem; block-size: 1.5rem; color: var(--accent); }
 .topbar-end { display: flex; align-items: center; gap: .75rem; }
-/* Phones: the theme button keeps its icon and aria-label; its text label would push the bar past the screen. */
+#lang-label-short { display: none; }
+/* Phones: header buttons go icon-only (labels stay in aria-label); text labels push the bar past the screen. */
 @media (max-width: 600px) {
   .topbar-inner { padding-inline: 1rem; gap: .5rem; }
   .topbar-end { gap: .25rem; }
-  #theme-label { display: none; }
+  #theme-label, #lang-label-long { display: none; }
+  #lang-label-short { display: inline; }
+  .topbar-end button { padding: .4rem .5rem; }
 }
 
 .chip {
@@ -72,6 +75,9 @@ h2 { font-size: 1.05rem; font-weight: 650; }
 .chip[data-state="ready"]::before { background: var(--success); }
 .chip[data-state="failed"]::before { background: var(--danger); }
 .chip[data-state="warn"]::before, .chip[data-state="loading"]::before { background: var(--unsure); }
+@media (max-width: 600px) {
+  .chip { gap: 0; padding: .45rem; font-size: 0; } /* a dot; the text stays for screen readers */
+}
 
 /* ---------- buttons and fields ---------- */
 
@@ -102,7 +108,7 @@ button.icon-only { padding: .4rem; }
 
 .field { display: flex; flex-direction: column; gap: .3rem; margin-block-start: 1rem; }
 label { font-size: .875rem; font-weight: 600; }
-input[type="text"], select {
+input[type="text"], input[type="search"], select {
   inline-size: 100%;
   padding: .55rem .65rem;
   font: inherit;
@@ -174,8 +180,34 @@ main { padding: 1.5rem 1.25rem 4rem; }
 
 @media (min-width: 960px) {
   .layout { grid-template-columns: 22rem minmax(0, 1fr); align-items: start; }
-  .upload-panel { position: sticky; inset-block-start: 1.5rem; }
+  .side {
+    position: sticky;
+    inset-block-start: 1.5rem;
+    max-block-size: calc(100dvh - 3rem);
+    overflow-y: auto;
+  }
 }
+.side { display: grid; gap: 1.5rem; }
+
+/* ---------- recent jobs ---------- */
+
+.history { list-style: none; margin: .75rem 0 0; padding: 0; max-block-size: 16rem; overflow-y: auto; }
+.history:empty { display: none; }
+.history li + li { margin-block-start: .35rem; }
+.history-item {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: .1rem .75rem;
+  align-items: center;
+  inline-size: 100%;
+  padding: .5rem .65rem;
+  text-align: start;
+  justify-content: stretch;
+}
+.history-item[aria-current="true"] { border-color: var(--accent); background: var(--mark); }
+.history-name { grid-column: 1 / -1; font-weight: 600; overflow-wrap: anywhere; }
+.history .pill { justify-self: end; padding-block: .05rem; font-size: .8125rem; }
+#history-empty { margin-block-start: .5rem; }
 
 /* ---------- upload ---------- */
 
@@ -305,6 +337,11 @@ audio, video { display: block; inline-size: 100%; max-block-size: 12rem; margin:
   pointer-events: none;
 }
 
+.find-bar { display: flex; align-items: center; gap: .75rem; margin-block-start: .75rem; }
+.find-bar input { flex: 0 1 18rem; }
+.find-bar span { min-inline-size: 0; }
+#playback-note { margin-block-start: .5rem; }
+
 .skeleton { padding-block: .75rem; }
 .skeleton-line {
   display: block;
@@ -357,6 +394,35 @@ audio, video { display: block; inline-size: 100%; max-block-size: 12rem; margin:
   text-decoration-thickness: 1.5px;
   text-underline-offset: .25em;
 }
+.word.match { background: color-mix(in srgb, var(--unsure) 30%, transparent); }
+.word.match.active { color: var(--bg); background: var(--unsure); }
+.pill:empty { display: none; }
+
+/* ---------- shortcuts dialog ---------- */
+
+.shortcuts {
+  inline-size: min(26rem, calc(100vw - 2rem));
+  padding: 1.25rem;
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow);
+}
+.shortcuts::backdrop { background: rgb(0 0 0 / 45%); }
+.shortcut-list { margin: 1rem 0; }
+.shortcut-list > div { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; padding-block: .35rem; }
+.shortcut-list dt { flex: none; }
+.shortcut-list dd { margin: 0; color: var(--muted); text-align: end; }
+kbd {
+  padding: .05rem .4rem;
+  font: inherit;
+  font-size: .8125rem;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+}
+
 .badge {
   flex: none;
   align-self: start;
