@@ -2,8 +2,9 @@
 .DEFAULT_GOAL := help
 UV ?= uv
 MODELS ?= tiny,small
+PRELOAD_PY := from app.config import Settings; from app.engines import build_engine; build_engine(Settings()).load()
 
-.PHONY: help up down logs test e2e browser test-long lint fmt benchmark preload tradeoffs docker-build
+.PHONY: help up down logs test e2e browser test-long lint fmt benchmark preload models tradeoffs docker-build
 
 help: ## List targets
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-12s %s\n", $$1, $$2}'
@@ -42,8 +43,11 @@ fmt: ## Auto-format and auto-fix
 benchmark: ## Load time, RTF and WER on jfk.flac: make benchmark MODELS=tiny,small
 	$(UV) run python -m scripts.benchmark --models $(MODELS)
 
-preload: ## Download the configured models into the Hugging Face cache
-	$(UV) run python -c "from app.config import Settings; from app.engines import build_engine; build_engine(Settings()).load()"
+preload: ## Download the models into the host Hugging Face cache (for running without Docker)
+	$(UV) run python -c '$(PRELOAD_PY)'
+
+models: ## Download the models into the Docker hf-cache volume, so 'make up' starts fast
+	docker compose run --rm --no-deps api python -c '$(PRELOAD_PY)'
 
 tradeoffs: ## Regenerate the trade-off table in README.md from the TRADE-OFF comments
 	$(UV) run python -m scripts.tradeoffs --update README.md

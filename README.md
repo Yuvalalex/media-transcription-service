@@ -22,14 +22,14 @@ Upload an audio or video file, get a timestamped transcript (TXT, SRT, VTT, JSON
 - [Quality and security tooling in CI](#quality-and-security-tooling-in-ci)
 - [Performance](#performance)
 - [Trade-offs and assumptions](#trade-offs-and-assumptions)
-- [What I would do next for production](#what-i-would-do-next-for-production)
+- [What changes at scale](#what-changes-at-scale)
 - [Attribution](#attribution)
 
 ## Prerequisites
 
 - Docker with Compose v2 (the `docker compose` command). Nothing else is needed to run the service.
 - About 3 GB of free RAM with the default setup: two int8 `large-v3-turbo` models (general and Hebrew) are loaded at once, about 3 GB resident ([ADR 0013](docs/adr/0013-language-routing.md)). With `HEBREW_MODEL_NAME=` empty it is about 1.5 GB.
-- About 2 GB of free disk for the model download (about 1.6 GB for the general model, more with the Hebrew one), plus room for uploads while they run (a 500 MB upload at most, and its WAV).
+- About 3.5 GB of free disk for the model download (about 1.6 GB for the general model and as much again for the Hebrew one; about 2 GB with `HEBREW_MODEL_NAME=` empty), plus room for uploads while they run (a 500 MB upload at most, and its WAV).
 - Apple Silicon and other arm64 hosts: the image is built from `python:3.12-slim` and Debian `ffmpeg`, so `docker compose up --build` builds for the host architecture. This has not been verified here on arm64 with the production image; the benchmark numbers below were measured on an Apple M-series CPU with `uv`, not in Docker.
 - For local development only: [uv](https://docs.astral.sh/uv/) and `ffmpeg` (with `ffprobe`) on your `PATH`.
 
@@ -39,20 +39,28 @@ Upload an audio or video file, get a timestamped transcript (TXT, SRT, VTT, JSON
 git clone https://github.com/Yuvalalex/media-transcription-service.git
 cd media-transcription-service
 cp .env.example .env        # optional: every value in it is the default
-docker compose up --build
+make models                 # optional, one-time download of both models (about 3 GB) into the hf-cache volume
+make up                     # without make: docker compose up --build
 ```
 
-Open http://localhost:8000 for the upload page (the OpenAPI docs are at `/docs`).
+Open http://localhost:8000 for the upload page (the OpenAPI docs are at `/docs`). This runs the full-quality setup: `large-v3-turbo` plus the Hebrew model.
 
-The first start downloads the models (about 1.6 GB for the general one) into the `hf-cache` volume, which can take up to about 10 minutes. `/health` answers at once; `/ready` returns 503 `model_loading` until the models are loaded, and the container becomes healthy once the model is loaded (`/ready`). Uploads sent while it loads are accepted and wait in the queue. Watch it with `make logs`.
+`make models` only moves the download ahead of time. If you skip it, the first `make up` does the same download before the models load, which can take up to about 10 minutes.
 
-For a fast first run, use a small model and skip the Hebrew one:
+What you see on the first start:
+
+- The UI shows the banner "Loading the transcription model…" with the MB downloaded so far, until `/ready` returns 200. While `reason` is `model_loading`, `/ready` returns 503 with `downloaded_mb`.
+- `make logs` prints a `model.loading_progress` line every 10 s with `elapsed_sec` and `downloaded_mb`.
+- `/health` answers at once. Uploads sent during loading are accepted and wait in the queue; they run once the models are loaded.
+- Later starts reuse the `hf-cache` volume and only load the models from disk, which is fast.
+
+Low-RAM machines (under about 3 GB free): use a small model and skip the Hebrew one. Transcripts are lower quality and Hebrew is not routed to the ivrit-ai model.
 
 ```bash
 MODEL_NAME=small HEBREW_MODEL_NAME= docker compose up --build
 ```
 
-Without Docker: `uv sync`, install `ffmpeg`, then `DATA_DIR=./data uv run uvicorn app.main:app_factory --factory --workers 1`. `make preload` downloads the configured models ahead of time.
+Without Docker: `uv sync`, install `ffmpeg`, then `DATA_DIR=./data uv run uvicorn app.main:app_factory --factory --workers 1`. `make preload` is for this path: it downloads the configured models into the local Hugging Face cache before the server starts. With Docker use `make models`.
 
 GPU hosts: `docker compose -f docker-compose.yml -f docker-compose.gpu.yml up --build` (needs the NVIDIA Container Toolkit; sets `DEVICE=cuda COMPUTE_TYPE=float16`).
 
@@ -236,26 +244,45 @@ Every shortcut in the code carries a `# TRADE-OFF:` comment. This table is gener
 | File | Trade-off |
 |------|-----------|
 | `app/api/routes.py:23` | no authentication, every client sees every job (ADR 0010); production would add an auth layer and per-owner jobs (upgrade when the service leaves a trusted network). |
-| `app/api/routes.py:95` | Starlette spools the multipart body to a temp file (TMPDIR=/data/tmp in the image) before this runs, so the rate limit is checked after the body arrives. Production would rate-limit at the proxy and stream uploads straight to object storage. |
-| `app/api/routes.py:106` | the UI polls and `segments_from` trims the payload; production would push segments with server-sent events (upgrade when many viewers watch long jobs). |
+| `app/api/routes.py:96` | Starlette spools the multipart body to a temp file (TMPDIR=/data/tmp in the image) before this runs, so the rate limit is checked after the body arrives. Production would rate-limit at the proxy and stream uploads straight to object storage. |
+| `app/api/routes.py:107` | the UI polls and `segments_from` trims the payload; production would push segments with server-sent events (upgrade when many viewers watch long jobs). |
+| `app/engines/__init__.py:18` | counts every cached model, not just the one downloading, and gives no total; production would ask the hub for the file sizes (upgrade when a real percentage is needed). |
 | `app/engines/faster_whisper_engine.py:105` | a thread cannot be killed, so stop waits for the current segment; production would run the model in a killable subprocess (upgrade when segments take tens of seconds). |
-| `app/services/jobs.py:272` | the cache is shared by all clients (ADR 0016); production would scope the key by owner (upgrade when accounts exist). |
+| `app/services/jobs.py:276` | the cache is shared by all clients (ADR 0016); production would scope the key by owner (upgrade when accounts exist). |
 | `app/services/rate_limit.py:12` | in-process memory, keyed by the connection's peer IP. Production would keep the window in Redis (shared across replicas) and read the client IP from a trusted proxy header. |
 | `Dockerfile:36` | one uvicorn worker on purpose (ADR 0001): the model, queue and rate limiter live in process memory. Production would scale with a shared queue and separate workers. |
 <!-- tradeoffs:end -->
 
 Assumptions: the service sits behind a trusted network or proxy (no auth, [ADR 0010](docs/adr/0010-no-auth.md)); one host runs one container; uploads are a few hundred MB, not a data lake; transcripts are disposable after `RESULT_TTL_HOURS`.
 
-## What I would do next for production
+## What changes at scale
 
-- Authentication and per-user quotas (API keys or OIDC at the proxy), with the content cache ([ADR 0016](docs/adr/0016-content-cache.md)) scoped per tenant so one user never receives another's transcript. Also fixes the peer-IP rate-limit trade-off.
-- Object storage for uploads and results instead of the local volume, streaming uploads straight to it (the `app/api/routes.py` row above).
-- An external queue (Redis, SQS) and stateless workers, so the API scales apart from transcription (the `Dockerfile` and `app/services/rate_limit.py` rows above; [ADR 0001](docs/adr/0001-single-process.md)).
-- GPU autoscaling for workers, with `Dockerfile.gpu` as the base.
-- Observability: Prometheus metrics (queue depth, RTF, failures), OpenTelemetry traces, alerts on `/ready`.
-- Speaker diarization (for example pyannote) as an optional post-step.
-- Streaming (real-time) transcription instead of upload-then-poll.
-- Billing and metering per tenant, built on the same API keys.
+None of this is built or tested. It is the design I would move to when one container is no longer enough, tied to the trade-offs above.
+
+```mermaid
+flowchart LR
+    C[Clients] --> GW[API gateway<br/>auth, quotas]
+    GW --> A[Stateless API replicas]
+    A --> OS[(Object storage<br/>uploads, results)]
+    A --> PG[(Postgres<br/>job state)]
+    A --> Q[[Queue<br/>Redis or SQS]]
+    Q --> W[GPU worker pool<br/>autoscaled on queue depth]
+    W --> OS
+    W --> PG
+    A -.-> O[Observability<br/>metrics, traces, alerts]
+    W -.-> O
+```
+
+- **GPU workers.** `Dockerfile.gpu` and `DEVICE=cuda COMPUTE_TYPE=float16` exist today. On a GPU, set `BATCH_SIZE` above 0 (batched inference, [ADR 0014](docs/adr/0014-decoding-profile.md)) and re-measure RTF with `make benchmark`; batching trades some anti-hallucination checks for speed, so compare WER before turning it on. Throughput then comes from more GPU workers, not a bigger one.
+- **External queue.** Today SQLite is the truth and `asyncio.Queue` only wakes workers ([ADR 0001](docs/adr/0001-single-process.md), [ADR 0003](docs/adr/0003-sqlite-is-the-queue-truth.md)). With several workers it becomes Redis or SQS, which deliver at least once, so a job can be delivered twice. `JobRepository.transition(id, from, to)` is already a conditional UPDATE, so the second delivery fails the `queued -> processing` step and is skipped. A worker that dies mid-job needs a visibility timeout in place of today's "fail `processing` jobs as `interrupted` on startup".
+- **Object storage.** Uploads and results sit on a local volume today. At scale the client uploads to S3 with a presigned URL, so the bytes never pass through the API (this removes the spooling trade-off at `app/api/routes.py`), and workers stream from and to the bucket. Postgres replaces SQLite behind `storage/` only.
+- **Horizontal scaling.** API replicas are stateless behind a load balancer. The worker pool is sized by queue depth, and each worker loads the model once at start, so scaling is by workers, not by threads per process. The rate limiter moves from process memory to Redis (the `app/services/rate_limit.py` row), and the client IP is read from a trusted proxy header.
+- **Observability.** Structured JSON logs with a request id exist today. Add Prometheus metrics (queue depth, RTF, failures by error code), OpenTelemetry traces from upload to completion, and alerts on `/ready` and on queue age.
+- **Auth and multi-tenancy.** There is no auth today ([ADR 0010](docs/adr/0010-no-auth.md)). Put API keys or OIDC at the gateway, store an owner on each job, and scope the content cache key by tenant ([ADR 0016](docs/adr/0016-content-cache.md)) so one tenant never receives another's transcript. Add per-tenant quotas and rate limits.
+
+What stays the same: the `Engine` seam, the `Intake` and `JobService` interfaces, and the status transitions. The change is in `storage/`, the queue behind `JobService`, and a worker entry point that runs `JobService` without the API.
+
+Product next steps: speaker diarization (for example pyannote) as an optional post-step, streaming (real-time) transcription instead of upload-then-poll, and billing and metering per tenant on the same API keys.
 
 ## Attribution
 

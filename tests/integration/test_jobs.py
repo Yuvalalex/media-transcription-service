@@ -8,12 +8,14 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
+from structlog.testing import capture_logs
 
 from app.config import Settings
 from app.domain.models import Job, JobStatus
 from app.engines.fake import FakeEngine
 from app.engines.routing import RoutingEngine
 from app.errors import Conflict, ModelUnavailable, NotFound, QueueFull
+from app.logging import configure_logging
 from app.services.clock import Clock
 from app.services.jobs import JobService, NewJob
 from app.services.media import Media
@@ -233,6 +235,41 @@ async def test_model_failure_is_model_unavailable(make_service, tone) -> None:  
     with pytest.raises(ModelUnavailable):
         await service.ensure_capacity()
     assert service.ready.reason == "model_failed"
+
+
+async def test_slow_model_load_logs_a_heartbeat_until_it_is_ready(  # type: ignore[no-untyped-def]
+    make_service, monkeypatch
+) -> None:
+    monkeypatch.setattr("app.services.jobs.LOAD_HEARTBEAT_SEC", 0.05)
+    configure_logging("INFO", json=False)  # earlier tests may have set WARNING
+    with capture_logs() as logs:
+        service = await make_service(FakeEngine(load_delay=0.4))
+        beats = [e for e in logs if e["event"] == "model.loading_progress"]
+        await asyncio.sleep(0.2)
+
+    assert service.model_state == "ready"
+    assert len(beats) >= 2
+    assert all(isinstance(e["downloaded_mb"], int) and e["elapsed_sec"] > 0 for e in beats)
+    assert len([e for e in logs if e["event"] == "model.loading_progress"]) == len(beats)
+
+
+async def test_ready_state_reports_downloaded_mb_only_while_loading(  # type: ignore[no-untyped-def]
+    make_service, monkeypatch, tmp_path
+) -> None:
+    (tmp_path / "hub").mkdir()
+    (tmp_path / "hub" / "blob").write_bytes(b"0" * 2 * 1024 * 1024)
+    monkeypatch.setattr("huggingface_hub.constants.HF_HUB_CACHE", str(tmp_path / "hub"))
+    monkeypatch.setattr("app.services.jobs.LOAD_HEARTBEAT_SEC", 0.05)
+    service = await make_service(FakeEngine(load_delay=0.5), start=False)
+    await service.start()
+    assert service.ready.downloaded_mb == 0  # before the first heartbeat
+
+    await asyncio.sleep(0.25)
+    assert service.ready.reason == "model_loading"
+    assert service.ready.downloaded_mb == 2
+
+    await service.wait_until_loaded()
+    assert service.ready.downloaded_mb is None
 
 
 async def test_restart_recovers_interrupted_and_queued_jobs(make_service, tone, settings) -> None:  # type: ignore[no-untyped-def]
