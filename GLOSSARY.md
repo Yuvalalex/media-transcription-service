@@ -10,7 +10,9 @@ The domain language of this service. Use these words in code, tests, logs and do
 
 **Transition**: a change of job status, applied only through `JobRepository.transition(id, from, to)`, which succeeds for exactly one caller when two race.
 
-**Intake**: everything that happens inside the upload request, cheapest check first: size limit, rate limit, extension and language, queue admission, saving the media file, probing it, inserting the job as `queued`. Ends with `202` or an error, never with a half-created job.
+**Intake**: everything that happens inside the upload request, cheapest check first: size limit, rate limit, extension and language, queue admission, saving the media file, probing it, inserting the job as `queued`. Ends with `202` or an error, never with a half-created job. Owned by `Intake`.
+
+**Job lifecycle**: everything from `queued` to a terminal status: queueing, workers, cancellation, deadline, progress, restart recovery, cleanup. Owned by `JobService`.
 
 **Admission**: the intake check that the queue has room: the count of `queued` jobs in SQLite is below `MAX_QUEUE_SIZE`. Not the size of the in-memory queue.
 
@@ -28,7 +30,7 @@ The domain language of this service. Use these words in code, tests, logs and do
 
 **Export format**: a rendering of a transcript for download: `txt`, `srt`, `vtt` (and `json` if approved). Pure functions in `domain/formats.py`.
 
-**Worker**: a background asyncio task that takes job ids from the queue and runs one job at a time. `WORKER_CONCURRENCY` workers share one loaded model.
+**Worker**: a background asyncio task inside `JobService` that takes job ids from the queue and runs one job at a time. `WORKER_CONCURRENCY` workers share one loaded model.
 
 **Cancellation**: a user asking to stop a job. A `queued` job becomes `cancelled` at once; a `processing` job stops at the next segment boundary.
 

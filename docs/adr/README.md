@@ -12,6 +12,8 @@
 | [0008](0008-plain-html-ui.md) | Plain static HTML UI | Accepted |
 | [0009](0009-model-download-at-first-start.md) | Model downloads at first start into a volume | Accepted |
 | [0010](0010-no-auth.md) | No accounts; the job id is the key | Accepted |
+| [0011](0011-job-lifecycle-module.md) | JobService owns the whole job lifecycle | Accepted |
+| [0012](0012-intake-module.md) | Intake is its own module | Accepted |
 
 ## Still open in the plan
 

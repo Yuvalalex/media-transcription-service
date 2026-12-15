@@ -5,7 +5,7 @@ Take-home assignment. One Python process in one container: FastAPI + background 
 
 ## Ground rules
 
-- **Plan first.** No implementation code lands until Yuval approves the plan for that stage. The approved plan is the source of truth for scope: https://claude.ai/artifact/Ak9D73cpMKRMVBLpYudJT6
+- **Plan first.** No implementation code lands until Yuval approves the plan for that stage. The approved plan is the source of truth for scope: https://claude.ai/artifact/Ak9D73cpMKRMVBLpYudJT6 . Where an ADR is newer than the plan (0011, 0012 replace its `WorkerPool` / restart-in-lifespan layout), the ADR wins.
 - **Decisions are recorded in `docs/adr/`.** Read the ADR before changing anything it covers; change an ADR (new ADR that supersedes it) rather than silently diverging.
 - **Domain words come from `GLOSSARY.md`.** Name modules, functions, log events and tests with those terms.
 - **Every shortcut gets a `# TRADE-OFF:` comment** saying what production would do instead. The README's trade-off table is built from `grep -rn TRADE-OFF app/`.
@@ -22,7 +22,7 @@ api  ->  services  ->  storage, engines  ->  domain
 - `domain/` is pure: no disk, network, model or clock. Unit-test it with nothing.
 - `engines/` is the model seam (`base.py` contract; `faster_whisper_engine.py` and `fake.py` are its two adapters). Swapping the model touches only this folder.
 - `storage/` owns every SQL statement and every path under `DATA_DIR`.
-- `services/` owns job behaviour; `api/` only translates HTTP <-> service calls.
+- `services/` has two deep modules: `Intake` (upload -> queued job, ADR 0012) and `JobService` (queued job -> terminal status, ADR 0011). Running jobs are touched only inside `JobService`. `api/` only translates HTTP <-> these two.
 - Full picture, request path and invariants: `docs/architecture.md`.
 
 ## Invariants you must keep
@@ -52,7 +52,7 @@ Run `make lint test` before every commit. Commits follow Conventional Commits.
 
 - Unit and integration tests use `FakeEngine`, a temp `DATA_DIR` and a temp SQLite per test. They never download a model.
 - Media fixtures (silence, tone, video without audio, the 3-minute and 2-hour files) are generated with ffmpeg inside fixtures. The only binary in the repo is `tests/data/jfk.flac`.
-- Test through the module interface (`JobService`, the HTTP routes, `Engine`), not through private helpers.
+- Test through the module interface (`Intake`, `JobService`, the HTTP routes, `Engine`), not through private helpers.
 - Every error code in the API table has an integration test.
 
 ## Gotchas

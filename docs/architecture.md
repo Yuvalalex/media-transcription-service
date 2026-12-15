@@ -10,7 +10,8 @@ app/
   config.py          Settings (env vars), derived values such as the deadline
   errors.py          AppError and one subclass per error code
   api/               HTTP only: middleware.py (request id, body size), routes.py, schemas.py
-  services/          job behaviour: jobs.py, worker.py, media.py, rate_limit.py
+  services/          intake.py (Intake, ADR 0012), jobs.py (JobService + private workers, ADR 0011),
+                     media.py, rate_limit.py
   storage/           db.py, repository.py (all SQL), files.py (all paths under DATA_DIR)
   engines/           base.py (Engine contract), faster_whisper_engine.py, fake.py
   domain/            pure: models, state machine, formats.py, languages.py
@@ -28,9 +29,16 @@ Imports point down only: `api -> services -> storage, engines -> domain`. `domai
 | Storage | `JobRepository` methods | SQLite only | One adapter: the seam is for locality of SQL, not substitution. Tests use a temp SQLite file, not a fake |
 | Media | `probe(path) -> MediaInfo`, `to_wav16k_mono(src, dst)` | ffmpeg subprocess | Tests use real ffmpeg on generated fixtures |
 
+## Deep modules in `services/`
+
+- **Intake** (`Intake.accept`): uploaded stream -> queued job, or a rejection with nothing left behind. Owns check order and cleanup.
+- **JobService**: queued job -> terminal status. Owns the queue, workers, stop events, deadline, progress, restart recovery and TTL cleanup. Nothing outside it touches a running job.
+
+Routes and `main.lifespan` call only these two (plus `formats` for downloads).
+
 ## Request path
 
-Intake, inside the upload request, cheapest check first so a bad file never reaches the disk or ffprobe:
+Intake, inside the upload request (steps 3-7 live in `Intake.accept`), cheapest check first so a bad file never reaches the disk or ffprobe:
 
 1. Request id (`X-Request-ID`, in every log line via contextvars).
 2. Body size limit, during receipt (ADR 0005). 413 `file_too_large`.
@@ -40,7 +48,7 @@ Intake, inside the upload request, cheapest check first so a bad file never reac
 6. Save media file as `{job_id}{ext}` in 1 MB chunks.
 7. Probe: no audio 415, undecodable 422, too long 413 `media_too_long`. Any failure deletes the file. Success inserts the job `queued`, enqueues the id, returns 202 + `Location`.
 
-Background, per job:
+Background, per job, all inside `JobService`:
 
 8. Worker takes an id, `transition(queued -> processing)`; if that fails (cancelled meanwhile) it skips.
 9. ffmpeg -> **normalized audio**.
