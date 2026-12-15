@@ -13,7 +13,7 @@ from app.logging import get_logger
 log = get_logger("app.media")
 
 # Part of the content cache key: bump it whenever `to_wav16k_mono` changes what the engine hears.
-AUDIO_PIPELINE = "16k-mono-dynaudnorm-v1"
+AUDIO_PIPELINE = "16k-mono-v2"
 
 
 @dataclass(frozen=True, slots=True)
@@ -68,11 +68,9 @@ class Media:
         return MediaInfo(duration=duration)
 
     def to_wav16k_mono(self, source: Path, target: Path, duration: float) -> None:
-        """Normalized audio: 16 kHz mono PCM WAV, levelled. Deletes a partial target on failure."""
+        """Normalized audio: 16 kHz mono PCM WAV, level untouched (ADR 0019 amendment: levelling
+        did not help Whisper). Deletes a partial target on failure."""
         timeout = duration * self.convert_timeout_factor + self.convert_timeout_floor
-        # dynaudnorm, not loudnorm: on a 12-min file loudnorm took 19-35 s, dynaudnorm 2.8 s.
-        # TRADE-OFF: the effect on accuracy is not measured with WER yet; production would A/B it
-        # on the benchmark set (upgrade when the benchmark runs).
         # TRADE-OFF: cancel and shutdown wait for ffmpeg to finish (14.6 s for a 2-hour file on
         # M1); production would run it with Popen and kill it on stop (upgrade when conversion
         # takes more than ~15 s).
@@ -88,8 +86,6 @@ class Media:
                     "-i",
                     str(source),
                     "-vn",
-                    "-af",
-                    "aresample=16000,aformat=channel_layouts=mono,dynaudnorm=f=500:g=31",
                     "-ac",
                     "1",
                     "-ar",

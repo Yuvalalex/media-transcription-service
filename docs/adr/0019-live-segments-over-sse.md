@@ -18,5 +18,11 @@ The UI polled `GET /transcriptions/{id}?segments_from=N` every second. `_Progres
 ## Consequences
 - One open connection per viewer, served in this process only (ADR 0001). The `TRADE-OFF` on the route names the broker production would use.
 - An open stream would hold uvicorn's graceful shutdown until the client leaves, so the lifespan shutdown (which stops running jobs) never ran before `docker stop` killed the process. Both images pass `--timeout-graceful-shutdown 3`: 3 s for streams plus the 10 s job grace fits in compose's 15 s `stop_grace_period`.
-- The accuracy effect of `dynaudnorm` is not measured with WER. The benchmark should A/B it; until then it is a `TRADE-OFF` in `media.py`.
 - Existing completed jobs keep their transcripts; new uploads of the same bytes are transcribed again once, under the new key.
+
+## Amendment (2026-12-15): decision 5 withdrawn, no levelling
+Measured on the M1 with ivrit-ai turbo, beam 5, after the merge:
+- FLEURS he_il, 10 clips: WER 14.7% with and without `dynaudnorm`. CER went from 3.7% to 3.9%, and the text changed in 3 clips (1 better, 1 worse, 1 wrong both ways).
+- The first 180 s of a real WhatsApp voice note (-19 LUFS, LRA 8.5 LU): 49 of 183 words changed. There is no reference transcript, but by reading, about 4 changes made it worse and 2 made it better.
+
+Whisper normalises the log-mel spectrogram itself, so overall gain barely matters to it, and dynamic gain changes the spectrum it was trained on. `to_wav16k_mono` therefore converts only (16 kHz, mono, 16-bit) again. `AUDIO_PIPELINE` becomes `16k-mono-v2`, so transcripts made with `dynaudnorm` are not reused from the cache. Decision 6 (the pipeline id in the cache key) stands.
