@@ -179,12 +179,10 @@ function startJob(body, file) {
   segmentButtons = [];
 
   // The user's own file plays back locally; the server has no media endpoint.
-  mediaUrl = URL.createObjectURL(file);
+  // A browser-minted blob: URL over the file's bytes (slice copies nothing), never its name or text.
+  mediaUrl = URL.createObjectURL(file.slice(0, file.size, file.type));
   player = file.type.startsWith("video/") ? $("video") : $("audio");
-  // Only ever a same-origin blob: URL minted by the browser, never text from the file.
-  if (new URL(mediaUrl).protocol === "blob:") {
-    player.src = mediaUrl;
-  }
+  player.src = mediaUrl;
 
   $("job-file").textContent = file.name;
   $("job").hidden = false;
