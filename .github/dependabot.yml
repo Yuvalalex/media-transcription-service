@@ -15,3 +15,7 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    ignore:
+      # Python minor bumps wait for av and onnxruntime wheels; patch-level base updates still flow.
+      - dependency-name: python
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]

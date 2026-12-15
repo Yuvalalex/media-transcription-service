@@ -20,13 +20,15 @@ The domain language of this service. Use these words in code, tests, logs and do
 
 **Normalized audio**: the 16 kHz mono WAV that ffmpeg produces from the media file under `DATA_DIR/work`. The engine only ever reads this.
 
-**Engine**: the module that turns normalized audio into segments. Interface: `load()` and `transcribe(path, language, on_segment, should_stop)`. Adapters: `FasterWhisperEngine`, `FakeEngine`.
+**Engine**: the module that turns normalized audio into segments. Interface: `load()` and `transcribe(path, language, on_segment, should_stop, *, hotwords)`. Adapters: `FasterWhisperEngine`, `FakeEngine`.
 
 **Routing**: choosing which model transcribes a job by its language (ADR 0013): Hebrew goes to the Hebrew model, every other language to the general model. Done by `RoutingEngine`. `routed_by` records whether the language was `detected` or `requested`.
 
 **Language detection**: the general model reading the first 30 s of speech and naming its language and probability. Runs only when the job has no requested language.
 
 **Segment flag**: a review hint on a segment, never a deletion (ADR 0014): `possible_hallucination` or `low_confidence`. _Avoid_: error, warning.
+
+**Content cache**: reuse of a completed job's transcript when a new upload has the same `content_key` (file sha256 + model names + language + hotwords + beam size + batch size, ADR 0016). The new job is inserted already `completed` with `cached_from` set to the source job; the engine does not run. _Avoid_: dedup, memoization.
 
 **Hotwords**: names and terms the user supplies at upload to bias recognition (faster-whisper `hotwords`). Shown in the UI as "names and terms". _Avoid_: vocabulary, glossary.
 

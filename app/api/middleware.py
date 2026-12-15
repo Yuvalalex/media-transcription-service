@@ -44,10 +44,12 @@ class RequestIdMiddleware:
         structlog.contextvars.bind_contextvars(request_id=request_id)
         started = time.perf_counter()
         status = 500
+        started_response = False
 
         async def send_with_id(message: Message) -> None:
-            nonlocal status
+            nonlocal status, started_response
             if message["type"] == "http.response.start":
+                started_response = True
                 status = message["status"]
                 message.setdefault("headers", [])
                 message["headers"].append((b"x-request-id", request_id.encode()))
@@ -55,6 +57,12 @@ class RequestIdMiddleware:
 
         try:
             await self.app(scope, receive, send_with_id)
+        except Exception:
+            # Last line of defence: details go to the log, the client gets the envelope + id.
+            log.exception("http.unhandled_error", path=scope["path"])
+            if started_response:
+                raise
+            await _send_internal_error(send_with_id, request_id)
         finally:
             path = scope["path"]
             if path not in ("/health", "/ready"):
@@ -66,6 +74,21 @@ class RequestIdMiddleware:
                     duration_ms=round((time.perf_counter() - started) * 1000, 1),
                 )
             structlog.contextvars.unbind_contextvars("request_id")
+
+
+async def _send_internal_error(send: Send, request_id: str) -> None:
+    body = error_body("internal_error", "Something went wrong. Please try again.", request_id)
+    await send(
+        {
+            "type": "http.response.start",
+            "status": 500,
+            "headers": [
+                (b"content-type", b"application/json"),
+                (b"content-length", str(len(body)).encode()),
+            ],
+        }
+    )
+    await send({"type": "http.response.body", "body": body})
 
 
 class BodySizeLimitMiddleware:

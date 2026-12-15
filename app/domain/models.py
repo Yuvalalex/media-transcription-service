@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from enum import StrEnum
 from typing import Literal
 
@@ -69,3 +70,31 @@ class Transcript(BaseModel):
     @property
     def text(self) -> str:
         return " ".join(segment.text.strip() for segment in self.segments).strip()
+
+
+class Job(BaseModel):
+    """One request to transcribe one media file: a row of the `jobs` table."""
+
+    id: str
+    status: JobStatus
+    filename: str
+    stored_name: str
+    size_bytes: int
+    duration_sec: float
+    requested_language: str | None
+    hotwords: str | None = None
+    content_key: str | None = None
+    created_at: datetime
+    started_at: datetime | None = None
+    finished_at: datetime | None = None
+    progress: float = 0.0
+    processing_sec: float | None = None
+    error_code: str | None = None
+    error_message: str | None = None
+    transcript: Transcript | None = None
+    partial_segments: list[Segment] = Field(default_factory=list)
+    cached_from: str | None = None
+
+    @property
+    def is_terminal(self) -> bool:
+        return self.status in TERMINAL_STATUSES

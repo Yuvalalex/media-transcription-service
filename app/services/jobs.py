@@ -1,0 +1,408 @@
+"""JobService: moves each job from `queued` to a terminal status (ADR 0011).
+
+Hidden inside: the asyncio queue, the workers, the stop events, the deadline, progress
+throttling, ffmpeg normalisation, result storage, file deletion, TTL cleanup, restart recovery
+and the content cache. Nothing outside this module touches a running job.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import hashlib
+import threading
+import time
+import uuid
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from pathlib import Path
+from typing import Literal
+
+from pydantic import BaseModel
+
+from app.config import Settings
+from app.domain.models import Job, JobStatus, Segment
+from app.engines.base import Engine, TranscriptionStopped
+from app.errors import Conflict, MediaUnreadable, ModelUnavailable, NotFound, QueueFull
+from app.logging import get_logger
+from app.services.clock import Clock, system_clock
+from app.services.media import Media
+from app.storage.files import FileStore
+from app.storage.repository import JobRepository
+
+log = get_logger("app.jobs")
+
+PROGRESS_INTERVAL_SEC = 1.0
+CLEANUP_INTERVAL_SEC = 3600.0
+DEADLINE_FACTOR = 3.0
+DEADLINE_FLOOR_SEC = 300.0
+
+ModelState = Literal["loading", "ready", "failed"]
+
+
+class NewJob(BaseModel):
+    """A media file that passed intake and is ready to be queued."""
+
+    media_path: Path
+    filename: str
+    size_bytes: int
+    duration_sec: float
+    sha256: str
+    language: str | None = None
+    hotwords: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class ReadyState:
+    ready: bool
+    reason: str | None = None
+
+
+def deadline_seconds(duration_sec: float) -> float:
+    return duration_sec * DEADLINE_FACTOR + DEADLINE_FLOOR_SEC
+
+
+class JobService:
+    def __init__(
+        self,
+        repo: JobRepository,
+        engine: Engine,
+        media: Media,
+        files: FileStore,
+        *,
+        settings: Settings,
+        clock: Clock = system_clock,
+    ) -> None:
+        self.repo = repo
+        self.engine = engine
+        self.media = media
+        self.files = files
+        self.settings = settings
+        self.clock = clock
+        self._queue: asyncio.Queue[str] = asyncio.Queue()  # unbounded: SQLite is the truth
+        self._stop_events: dict[str, threading.Event] = {}
+        self._tasks: list[asyncio.Task[None]] = []
+        self._model_state: ModelState = "loading"
+        self._loaded = asyncio.Event()
+        self._accepting = False
+        self._shutting_down = False
+        self._admission = asyncio.Lock()
+
+    # ---- lifecycle -------------------------------------------------------------------------
+
+    async def start(self) -> None:
+        self.files.ensure_dirs()
+        await asyncio.to_thread(self.repo.init_schema)
+        interrupted = await asyncio.to_thread(self.repo.fail_interrupted, finished_at=self.now())
+        for job_id in interrupted:
+            await asyncio.to_thread(self.files.work_path(job_id).unlink, missing_ok=True)
+        queued = await asyncio.to_thread(self.repo.list_queued)
+        for job_id in queued:
+            self._queue.put_nowait(job_id)
+        log.info("jobs.recovered", interrupted=len(interrupted), requeued=len(queued))
+
+        self._accepting = True
+        self._tasks.append(asyncio.create_task(self._load_model(), name="model-load"))
+        for index in range(self.settings.worker_concurrency):
+            self._tasks.append(asyncio.create_task(self._worker(), name=f"worker-{index}"))
+        self._tasks.append(asyncio.create_task(self._cleanup_loop(), name="cleanup"))
+
+    async def stop(self, grace: float) -> None:
+        """Refuse new jobs, ask running ones to stop, wait up to `grace` seconds."""
+        self._accepting = False
+        self._shutting_down = True
+        for event in self._stop_events.values():
+            event.set()
+        deadline = time.monotonic() + grace
+        # Workers loop forever, so there is no task to await; poll the in-flight set instead.
+        while self._stop_events and time.monotonic() < deadline:  # noqa: ASYNC110
+            await asyncio.sleep(0.05)
+        for task in self._tasks:
+            task.cancel()
+        for task in self._tasks:
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await task
+        self._tasks.clear()
+
+    async def wait_until_loaded(self) -> None:
+        await self._loaded.wait()
+
+    @property
+    def ready(self) -> ReadyState:
+        if self._model_state == "loading":
+            return ReadyState(False, "model_loading")
+        if self._model_state == "failed":
+            return ReadyState(False, "model_failed")
+        if self.files.free_bytes() < self.settings.min_free_disk_mb * 1024 * 1024:
+            return ReadyState(False, "low_disk")
+        return ReadyState(True)
+
+    @property
+    def model_state(self) -> ModelState:
+        return self._model_state
+
+    # ---- commands ---------------------------------------------------------------------------
+
+    async def ensure_capacity(self) -> None:
+        """Cheap pre-check for intake: raises ModelUnavailable or QueueFull."""
+        if self._model_state == "failed":
+            raise ModelUnavailable()
+        if not self._accepting:
+            raise QueueFull("The service is shutting down. Please try again shortly.")
+        if await asyncio.to_thread(self.repo.count_queued) >= self.settings.max_queue_size:
+            raise QueueFull()
+
+    async def submit(self, new: NewJob) -> Job:
+        """Insert the job as `queued` (or `completed` from the content cache) and wake a worker."""
+        async with self._admission:  # capacity check and insert must be one step
+            return await self._submit(new)
+
+    async def _submit(self, new: NewJob) -> Job:
+        await self.ensure_capacity()
+        job_id = str(uuid.uuid4())
+        extension = new.media_path.suffix
+        content_key = self._content_key(new)
+        cached = await asyncio.to_thread(self.repo.find_completed_by_key, content_key)
+        stored_name = f"{job_id}{extension}"
+        job = Job(
+            id=job_id,
+            status=JobStatus.QUEUED,
+            filename=new.filename,
+            stored_name=stored_name,
+            size_bytes=new.size_bytes,
+            duration_sec=new.duration_sec,
+            requested_language=new.language,
+            hotwords=new.hotwords,
+            content_key=content_key,
+            created_at=self.now(),
+        )
+        if cached is not None and cached.transcript is not None:
+            await asyncio.to_thread(new.media_path.unlink, missing_ok=True)
+            done = job.model_copy(
+                update={"status": JobStatus.COMPLETED, "transcript": cached.transcript,
+                        "cached_from": cached.id, "progress": 1.0, "started_at": job.created_at,
+                        "finished_at": job.created_at, "processing_sec": 0.0}
+            )  # fmt: skip
+            await asyncio.to_thread(self.repo.insert_completed, done)
+            log.info("job.cache_hit", job_id=job_id, cached_from=cached.id)
+            return done
+
+        target = self.files.media_path(job_id, extension)
+        await asyncio.to_thread(new.media_path.rename, target)
+        try:
+            await asyncio.to_thread(self.repo.insert, job)
+        except BaseException:
+            await asyncio.to_thread(target.unlink, missing_ok=True)
+            raise
+        self._queue.put_nowait(job_id)
+        log.info("job.queued", job_id=job_id, duration_sec=new.duration_sec,
+                 size_bytes=new.size_bytes, language=new.language)  # fmt: skip
+        return job
+
+    async def get(self, job_id: str) -> Job:
+        job = await asyncio.to_thread(self.repo.get, job_id)
+        if job is None:
+            raise NotFound()
+        return job
+
+    async def queue_position(self, job_id: str) -> int | None:
+        return await asyncio.to_thread(self.repo.queue_position, job_id)
+
+    async def cancel(self, job_id: str) -> Job:
+        job = await self.get(job_id)
+        if job.is_terminal:
+            raise Conflict()
+        if job.status is JobStatus.QUEUED and await asyncio.to_thread(
+            self.repo.transition, job_id, JobStatus.QUEUED, JobStatus.CANCELLED,
+            finished_at=self.now(),
+        ):  # fmt: skip
+            await asyncio.to_thread(self.files.delete_job_files, job_id, job.stored_name)
+            log.info("job.cancelled", job_id=job_id, while_status="queued")
+            return await self.get(job_id)
+        # Processing (or picked up while we looked): stop at the next segment boundary.
+        event = self._stop_events.get(job_id)
+        if event is not None:
+            event.set()
+        log.info("job.cancel_requested", job_id=job_id)
+        return await self.get(job_id)
+
+    async def delete(self, job_id: str) -> None:
+        job = await self.get(job_id)
+        event = self._stop_events.get(job_id)
+        if event is not None:
+            event.set()
+        await asyncio.to_thread(self.repo.delete, job_id)
+        await asyncio.to_thread(self.files.delete_job_files, job_id, job.stored_name)
+        log.info("job.deleted", job_id=job_id)
+
+    async def cleanup_expired(self) -> int:
+        cutoff = self.now() - timedelta(hours=self.settings.result_ttl_hours)
+        expired = await asyncio.to_thread(self.repo.list_expired, cutoff)
+        for job_id in expired:
+            job = await asyncio.to_thread(self.repo.get, job_id)
+            await asyncio.to_thread(self.repo.delete, job_id)
+            if job is not None:
+                await asyncio.to_thread(self.files.delete_job_files, job_id, job.stored_name)
+        if expired:
+            log.info("jobs.expired_deleted", count=len(expired))
+        return len(expired)
+
+    def now(self) -> datetime:
+        return self.clock.now()
+
+    # ---- internals --------------------------------------------------------------------------
+
+    def _content_key(self, new: NewJob) -> str:
+        """Same bytes + same models + same language + same hotwords = same transcript."""
+        parts = [
+            new.sha256,
+            ",".join(self.engine.model_names),
+            new.language or "",
+            new.hotwords or "",
+            str(self.settings.beam_size),
+            str(self.settings.batch_size),
+        ]
+        return hashlib.sha256("\x1f".join(parts).encode()).hexdigest()
+
+    async def _load_model(self) -> None:
+        started = time.perf_counter()
+        try:
+            await asyncio.to_thread(self.engine.load)
+        except Exception:
+            self._model_state = "failed"
+            log.exception("model.load_failed", models=self.engine.model_names)
+            await self._fail_queued_without_model()
+        else:
+            self._model_state = "ready"
+            log.info("model.ready", models=self.engine.model_names,
+                     load_sec=round(time.perf_counter() - started, 1))  # fmt: skip
+        finally:
+            self._loaded.set()
+
+    async def _fail_queued_without_model(self) -> None:
+        for job_id in await asyncio.to_thread(self.repo.list_queued):
+            if await asyncio.to_thread(
+                self.repo.transition, job_id, JobStatus.QUEUED, JobStatus.PROCESSING
+            ):
+                await asyncio.to_thread(self.repo.fail, job_id, "model_unavailable",
+                                        "The transcription model failed to load.",
+                                        finished_at=self.now())  # fmt: skip
+
+    async def _worker(self) -> None:
+        await self._loaded.wait()
+        if self._model_state != "ready":
+            return
+        while True:
+            job_id = await self._queue.get()
+            try:
+                await self._run(job_id)
+            except Exception:  # a bug in one job must never kill the worker
+                log.exception("job.worker_error", job_id=job_id)
+            finally:
+                self._queue.task_done()
+
+    async def _run(self, job_id: str) -> None:
+        # Register the stop event before the transition so a cancel arriving at any later point
+        # finds it. No await between the shutdown check and the registration: `stop()` either
+        # sees this event or we see the flag.
+        stop = threading.Event()
+        self._stop_events[job_id] = stop
+        if self._shutting_down:  # leave the job `queued` for the next start
+            self._stop_events.pop(job_id, None)
+            return
+        started_at = self.now()
+        try:
+            picked = await asyncio.to_thread(
+                self.repo.transition, job_id, JobStatus.QUEUED, JobStatus.PROCESSING,
+                started_at=started_at,
+            )  # fmt: skip
+            if not picked:  # cancelled or deleted while queued
+                self._stop_events.pop(job_id, None)
+                return
+            job = await self.get(job_id)
+        except BaseException:
+            self._stop_events.pop(job_id, None)
+            raise
+        deadline = self.clock.monotonic() + deadline_seconds(job.duration_sec)
+        wav = self.files.work_path(job_id)
+        media = self.files.uploads_dir / job.stored_name
+        tracker = _ProgressTracker(self.repo, self.clock, job_id, job.duration_sec)
+        began = time.perf_counter()
+        try:
+            await asyncio.to_thread(self.media.to_wav16k_mono, media, wav, job.duration_sec)
+            transcript = await asyncio.to_thread(
+                self.engine.transcribe,
+                wav,
+                job.requested_language,
+                tracker.on_segment,
+                lambda: stop.is_set() or self.clock.monotonic() > deadline,
+                hotwords=job.hotwords,
+            )
+        except TranscriptionStopped:
+            await self._finish_stopped(job_id, stop)
+        except MediaUnreadable as exc:
+            await self._fail(job_id, "media_unreadable", exc.message)
+        except Exception:
+            log.exception("job.failed", job_id=job_id)
+            await self._fail(job_id, "internal_error", "Transcription failed unexpectedly.")
+        else:
+            elapsed = time.perf_counter() - began
+            await asyncio.to_thread(self.repo.complete, job_id, transcript,
+                                    finished_at=self.now(), processing_sec=elapsed)  # fmt: skip
+            log.info(
+                "job.completed",
+                job_id=job_id,
+                duration_sec=job.duration_sec,
+                processing_sec=round(elapsed, 2),
+                rtf=round(elapsed / job.duration_sec, 3) if job.duration_sec else None,
+                model=transcript.model,
+                language=transcript.language,
+                routed_by=transcript.routed_by,
+                device=self.settings.device,
+                segments=len(transcript.segments),
+            )
+        finally:
+            self._stop_events.pop(job_id, None)
+            await asyncio.to_thread(self.files.delete_job_files, job_id, job.stored_name)
+
+    async def _finish_stopped(self, job_id: str, stop: threading.Event) -> None:
+        if self._shutting_down:
+            await self._fail(job_id, "interrupted", "The service stopped during transcription.")
+        elif stop.is_set():
+            await asyncio.to_thread(self.repo.transition, job_id, JobStatus.PROCESSING,
+                                    JobStatus.CANCELLED, finished_at=self.now())  # fmt: skip
+            log.info("job.cancelled", job_id=job_id, while_status="processing")
+        else:
+            await self._fail(job_id, "timeout", "Transcription took longer than allowed.")
+
+    async def _fail(self, job_id: str, code: str, message: str) -> None:
+        await asyncio.to_thread(self.repo.fail, job_id, code, message, finished_at=self.now())
+        log.info("job.failed", job_id=job_id, code=code)
+
+    async def _cleanup_loop(self) -> None:
+        while True:
+            try:
+                await self.cleanup_expired()
+            except Exception:
+                log.exception("jobs.cleanup_failed")
+            await asyncio.sleep(CLEANUP_INTERVAL_SEC)
+
+
+class _ProgressTracker:
+    """Runs in the engine thread: collects segments, writes progress at most once per second."""
+
+    def __init__(self, repo: JobRepository, clock: Clock, job_id: str, duration: float) -> None:
+        self.repo = repo
+        self.clock = clock
+        self.job_id = job_id
+        self.duration = duration
+        self.segments: list[Segment] = []
+        self._last_write = float("-inf")
+
+    def on_segment(self, segment: Segment) -> None:
+        self.segments.append(segment)
+        now = self.clock.monotonic()
+        if now - self._last_write >= PROGRESS_INTERVAL_SEC:
+            self._last_write = now
+            progress = segment.end / self.duration if self.duration else 0.0
+            self.repo.update_progress(self.job_id, progress, self.segments)

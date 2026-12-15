@@ -25,7 +25,7 @@ Imports point down only: `api -> services -> storage, engines -> domain`. `domai
 
 | Seam | Interface | Adapters | Why it is real |
 |------|-----------|----------|----------------|
-| Engine | `load()`, `transcribe(path, language, on_segment, should_stop) -> Transcript` | `FasterWhisperEngine`, `FakeEngine` | Tests run without a model; the model is swappable by env var |
+| Engine | `load()`, `transcribe(path, language, on_segment, should_stop, *, hotwords) -> Transcript` | `FasterWhisperEngine`, `FakeEngine` | Tests run without a model; the model is swappable by env var |
 | Storage | `JobRepository` methods | SQLite only | One adapter: the seam is for locality of SQL, not substitution. Tests use a temp SQLite file, not a fake |
 | Media | `probe(path) -> MediaInfo`, `to_wav16k_mono(src, dst)` | ffmpeg subprocess | Tests use real ffmpeg on generated fixtures |
 
@@ -44,9 +44,9 @@ Intake, inside the upload request (steps 3-7 live in `Intake.accept`), cheapest 
 2. Body size limit, during receipt (ADR 0005). 413 `file_too_large`.
 3. Rate limit, 10/min per peer IP. 429 + `Retry-After`.
 4. Extension allow-list and language code. 415 / 400.
-5. Admission: model failed -> 503 `model_unavailable`; `queued` count >= `MAX_QUEUE_SIZE` -> 503 `queue_full`.
-6. Save media file as `{job_id}{ext}` in 1 MB chunks.
-7. Probe: no audio 415, undecodable 422, too long 413 `media_too_long`. Any failure deletes the file. Success inserts the job `queued`, enqueues the id, returns 202 + `Location`.
+5. Admission: model failed -> 503 `model_unavailable`; `queued` count >= `MAX_QUEUE_SIZE` -> 503 `queue_full`. `JobService.submit` runs the same check again just before insert.
+6. Save media file as `incoming-<uuid>{ext}` in 1 MB chunks, hashing it (sha256) as it arrives.
+7. Probe: no audio 415, undecodable 422, too long 413 `media_too_long`. Any failure deletes the file. `JobService.submit` then renames the file to `{job_id}{ext}`, inserts the job `queued`, enqueues the id, returns 202 + `Location`. On a content cache hit (ADR 0016) it deletes the file and inserts the job `completed` instead; nothing is enqueued.
 
 Background, per job, all inside `JobService`:
 
@@ -72,14 +72,14 @@ All under `/api/v1` except `/health` and `/ready`. OpenAPI at `/docs`. Errors: `
 
 | Method | Path | Success | Errors |
 |--------|------|---------|--------|
-| POST | `/transcriptions` (multipart: `file`, optional `language`) | 202 + job + `Location` | 400, 413, 415, 422, 429, 503 |
+| POST | `/transcriptions` (multipart: `file`, optional `language`, optional `hotwords`, max 500 chars) | 202 + job + `Location` (job is already `completed` on a content cache hit, ADR 0016) | 400, 413, 415, 422, 429, 503 |
 | GET | `/transcriptions/{id}` | 200 + job (+ transcript when done) | 404 |
-| GET | `/transcriptions/{id}/download?format=txt\|srt\|vtt` | 200 + file, `filename*=UTF-8''...` | 400, 404, 409 |
+| GET | `/transcriptions/{id}/download?format=txt\|srt\|vtt\|json` | 200 + file, `filename*=UTF-8''...` | 400, 404, 409 |
 | POST | `/transcriptions/{id}/cancel` | 200 + job | 404, 409 |
 | DELETE | `/transcriptions/{id}` | 204 | 404 |
-| GET | `/config` | 200 + limits, extensions, languages, model | - |
+| GET | `/config` | 200 `limits` (`max_upload_mb`, `max_duration_sec`, `max_queue_size`, `rate_limit_per_minute`, `result_ttl_hours`), `extensions`, `languages`, `default_language`, `export_formats`, `models` (`general`, `hebrew`, `hebrew_routing`, `state`, `device`, `compute_type`) | - |
 | GET | `/health` | 200 while the process lives | - |
-| GET | `/ready` | 200 when model loaded and >= 1 GB free | 503 + reason |
+| GET | `/ready` | 200 when model loaded and >= 1 GB free | 503 `{status: not_ready, reason}`, reason one of `model_loading`, `model_failed`, `low_disk` |
 
 | HTTP | `error.code` | When |
 |------|--------------|------|
@@ -94,9 +94,22 @@ All under `/api/v1` except `/health` and `/ready`. OpenAPI at `/docs`. Errors: `
 | 429 | `rate_limited` | over 10 uploads/min per IP |
 | 503 | `queue_full` | admission refused |
 | 503 | `model_unavailable` | model failed to load |
-| 500 | `internal_error` | anything else; details only in the log |
+| 500 | `internal_error` | anything else; details only in the log. Produced by `RequestIdMiddleware` for an unhandled exception, so the envelope and `X-Request-ID` header are always present |
 
-A job that fails in the background carries `media_unreadable`, `timeout`, `interrupted` or `internal_error` in its own `error` field.
+A job that fails in the background carries `media_unreadable`, `timeout`, `interrupted`, `model_unavailable` (model failed to load while the job was queued) or `internal_error` in its own `error` field.
+
+Job object (`JobOut`, in 202, GET and cancel responses):
+
+| Field | Meaning |
+|-------|---------|
+| `queue_position` | 1-based place among `queued` jobs; `null` otherwise |
+| `partial_segments` | segments so far; present only while `processing`, else `null` |
+| `cached_from` | id of the completed job whose transcript was reused (content cache, ADR 0016); else `null` |
+| `rtf` | `processing_sec / duration_sec`; `null` when unknown or `cached_from` is set |
+| `hotwords` | the normalized names and terms sent at upload, or `null` |
+| `links` | `self`, `cancel`, `download` (`txt`, `srt`, `vtt`, `json` -> URL) |
+
+Every response carries `X-Request-ID`; the same id is in `error.request_id` and in every log line.
 
 ## Configuration
 
