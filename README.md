@@ -7,8 +7,7 @@ Upload an audio or video file, get a timestamped transcript (TXT, SRT, VTT, JSON
 
 ![Demo: a Hebrew and an English clip transcribed live in the web UI, then the SRT download](docs/demo/demo.gif)
 
-A Hebrew clip (right-to-left, unsure words highlighted) and an English clip are transcribed live, the player follows the text, and the SRT is downloaded. Recorded on an Apple M1 CPU with `make demo` ([MP4](docs/demo/demo.mp4), [storyboard](docs/demo/storyboard.md)). The Hebrew clip is from [Google FLEURS](https://huggingface.co/datasets/google/fleurs) (CC-BY-4.0).
-
+A Hebrew clip (right-to-left, unsure words highlighted) and an English clip are transcribed live, the player follows the text, and the SRT is downloaded. Recorded on an Apple M1 CPU with `make demo` ([MP4](docs/demo/demo.mp4), [storyboard](docs/demo/storyboard.md)). 
 New to speech-to-text? Read [Start here](docs/guides/start-here.md) first.
 
 ## How it works in 30 seconds
