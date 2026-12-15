@@ -18,7 +18,8 @@ CONTINUATION = re.compile(r"\s*#\s?(.*)")
 
 def collect() -> list[tuple[str, str]]:
     """(`path:line`, text) per marker; a marker continues over the comment lines right below."""
-    files = [*sorted((ROOT / "app").rglob("*.py")), ROOT / "Dockerfile"]
+    dockerfiles = [ROOT / "Dockerfile", ROOT / "deploy/hf-space/Dockerfile"]
+    files = [*sorted((ROOT / "app").rglob("*.py")), *dockerfiles]
     rows = []
     for path in files:
         lines = path.read_text().splitlines()
