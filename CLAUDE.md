@@ -11,6 +11,22 @@ Take-home assignment. One Python process in one container: FastAPI + background 
 - **Every shortcut gets a `# TRADE-OFF:` comment** saying what production would do instead. The README's trade-off table is built from `grep -rn TRADE-OFF app/`.
 - Talk to Yuval in Hebrew. Code, comments, commits, README and UI are in English.
 
+## Skills (Yuval's standing rule)
+
+Load the skill before the step it covers, and name the skills you used when you report a stage.
+
+| Step | Skill |
+|------|-------|
+| Any session start | `superpowers:using-superpowers` |
+| New behaviour or a bug fix: red test first | `superpowers:test-driven-development` |
+| Opening or editing a PR body | `supermatt:pr` (Summary, Evidence, Merge danger) |
+| Writing CLAUDE.md, ADRs, `docs/` or anything an agent reads | `supermatt:writing-for-agents` |
+| Before calling a stage done | `superpowers:verification-before-completion` |
+| Reviewing a stage diff | `superpowers:requesting-code-review` |
+| Checking the UI in a browser or a desktop app | built-in browser tools; `anthropic-skills:computer-use` for native apps |
+| Packaging a workflow we repeat | `anthropic-skills:skill-creator` |
+| Generated visuals (README banner) | `anthropic-skills:algorithmic-art` |
+
 ## Architecture in one screen
 
 Layers, each importing only from layers below it:
@@ -20,7 +36,7 @@ api  ->  services  ->  storage, engines  ->  domain
 ```
 
 - `domain/` is pure: no disk, network, model or clock. Unit-test it with nothing.
-- `engines/` is the model seam (`base.py` contract; `faster_whisper_engine.py` and `fake.py` are its two adapters). Swapping the model touches only this folder.
+- `engines/` is the model seam (`base.py` contract). Adapters: `faster_whisper_engine.py`, `fake.py`, and `routing.py` (`RoutingEngine`, ADR 0013), which wraps a general and a Hebrew engine. `build_engine(settings)` in `engines/__init__.py` picks them. Swapping the model touches only this folder.
 - `storage/` owns every SQL statement and every path under `DATA_DIR`.
 - `services/` has two deep modules: `Intake` (upload -> queued job, ADR 0012) and `JobService` (queued job -> terminal status, ADR 0011). Running jobs are touched only inside `JobService`. `api/` only translates HTTP <-> these two.
 - Full picture, request path and invariants: `docs/architecture.md`.
@@ -45,6 +61,7 @@ The `Makefile` is the source of truth; the common ones:
 - `make test-long`: the 2-hour stress test (slow)
 - `make lint`: ruff check, ruff format --check, mypy --strict
 - `make benchmark`: RTF / WER table for the README
+- `uv run python -m scripts.transcribe_file FILE --model tiny --hebrew-model ""`: the engine without the server
 
 Run `make lint test` before every commit. Commits follow Conventional Commits.
 
@@ -62,7 +79,9 @@ Run `make lint test` before every commit. Commits follow Conventional Commits.
 - A Python thread cannot be killed: cancel and timeout stop the engine between segments via `should_stop` (ADR 0007).
 - First start downloads ~1.6 GB; the compose healthcheck uses `start_period: 600s` and `/ready` stays 503 until the model loads.
 - GPU needs `Dockerfile.gpu` (CUDA 12 + cuDNN 9); the CPU image cannot just be given a GPU.
-- This cloud environment cannot reach huggingface.co. Real-model checks run in GitHub Actions e2e or on Yuval's Mac.
+- The cloud environment cannot reach huggingface.co; Yuval's Mac can, so real-model checks run there and in GitHub Actions e2e.
+- faster-whisper 1.2.1 breaks with PyAV >= 17 (`metadata_errors`). The engine therefore passes float32 samples read from the normalized WAV, never a path. Keep it that way.
+- Locally ffprobe comes from Homebrew `ffmpeg`; the image installs Debian `ffmpeg`.
 
 ## Where things live
 
