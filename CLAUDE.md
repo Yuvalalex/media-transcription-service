@@ -42,6 +42,24 @@ Cheaper models write the code; Opus orchestrates and is the gate.
 - Every edit ends formatted and fixed: run `uv run ruff check --fix . && uv run ruff format .` before handing back. The pre-commit hooks (`uv run pre-commit install`) enforce it on each commit.
 - Start each stage in a fresh session (or `/clear`) with this file and the stage plan as context, so a stage never straddles a context compaction.
 
+## Code style (ponytail, Yuval's standing rule)
+
+Style adopted from github.com/Yuvalalex/ponytail (no code copied). ADRs and the rules above win on conflict; TDD red-first stays stricter than ponytail's "tests only for non-trivial logic".
+
+- **Smallest complete change.** Before writing, look for it in this order: already in the repo, stdlib, an installed dependency, one line, then the minimum new code. A new dependency needs a one-line reason in the PR.
+- **Lazy about the solution, never about the change.** Finish every caller, test, fixture and doc the change breaks, in the same PR.
+- **Deletion beats addition.** Every function, parameter and setting has a caller; dead code goes in the same PR. No option, config or wrapper "for later".
+- **No speculative abstraction.** A new Protocol, base class or factory needs two real implementations or call sites. The `Engine` seam and the `Intake` / `JobService` deep modules are existing structure, not precedent.
+- **Comments say why, in one line.** Each module docstring states its job and its limits. Nothing that restates the code.
+- **Shortcuts are marked, not hidden:** `# TRADE-OFF: <the limit>; production would <X> (upgrade when <trigger>)`. Mark real limits only; the README ledger greps them.
+- **Bug fix:** grep every caller, fix the root cause once in the shared code, and add one regression test. Moved code keeps its validation and error handling.
+- **Validate once, at the trust boundary** (request params, uploads, settings); inner layers trust their inputs.
+- **No swallowed exceptions.** Re-raise, or log with a one-line why it is safe. Partial files are deleted on failure.
+- **One job per module**, about 300 lines at most; split by job, not by line count.
+- **Tests read as behaviour sentences** (`test_cancel_during_pickup_stops_the_job`), use real `tmp_path`, SQLite and `TestClient` over mocks, and test through the module interface.
+- **Review findings need a concrete failing case** (what, why it breaks, fix, cost of skipping). No case, no finding. A marked `TRADE-OFF` is a decision, not a finding.
+- **Report the gaps.** Every stage report ends with what was skipped or not checked and the risk left.
+
 ## Architecture in one screen
 
 Layers, each importing only from layers below it:
