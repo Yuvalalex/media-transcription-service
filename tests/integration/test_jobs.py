@@ -96,6 +96,15 @@ async def submit(service: JobService, tone: Path, **fields: object) -> Job:
     )  # fmt: skip
 
 
+async def wait_until_transcribing(engine: FakeEngine) -> None:
+    """`processing` is set before the deadline is computed; the engine call comes after both."""
+    for _ in range(500):
+        if engine.calls:
+            return
+        await asyncio.sleep(0.01)
+    raise AssertionError("the engine never started")
+
+
 async def wait_for(service: JobService, job_id: str, *statuses: JobStatus) -> Job:
     for _ in range(500):
         job = await service.get(job_id)
@@ -166,7 +175,7 @@ async def test_deadline_fails_with_timeout(make_service, tone, clock) -> None:  
     engine = FakeEngine(segment_count=200, delay=0.01)
     service = await make_service(engine)
     job = await submit(service, tone)
-    await wait_for(service, job.id, JobStatus.PROCESSING)
+    await wait_until_transcribing(engine)
 
     clock.advance(3.0 * 3 + 301)  # duration x 3 + 300 s
     failed = await wait_for(service, job.id, JobStatus.FAILED)
@@ -178,7 +187,7 @@ async def test_timed_out_job_frees_the_worker(make_service, tone, clock) -> None
     engine = FakeEngine(segment_count=200, delay=0.01)
     service = await make_service(engine)
     slow = await submit(service, tone)
-    await wait_for(service, slow.id, JobStatus.PROCESSING)
+    await wait_until_transcribing(engine)
     clock.advance(3.0 * 3 + 301)
     await wait_for(service, slow.id, JobStatus.FAILED)
 
