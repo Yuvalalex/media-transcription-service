@@ -10,8 +10,10 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 
 # ---- final stage: runtime only, ffmpeg, non-root ----
 FROM python:3.12-slim
-# hadolint ignore=DL3008
+# Upgrade first so fixed Debian security patches land even before the base tag is rebuilt.
+# hadolint ignore=DL3008,DL3005
 RUN apt-get update \
+    && apt-get upgrade -y \
     && apt-get install -y --no-install-recommends ffmpeg \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --create-home --uid 10001 app \
