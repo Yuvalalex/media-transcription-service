@@ -5,10 +5,20 @@
 
 Upload an audio or video file, get a timestamped transcript (TXT, SRT, VTT, JSON). FastAPI plus [faster-whisper](https://github.com/SYSTRAN/faster-whisper) running open-source Whisper models from Hugging Face on CPU (GPU optional), in one container.
 
-<!-- screenshot: added when the UI PR merges -->
+New to speech-to-text? Read [Start here](docs/guides/start-here.md) first.
+
+## How it works in 30 seconds
+
+1. **Upload.** You send an audio or video file from the web page or with `curl`.
+2. **Checked.** The service rejects a bad file at once with a clear error: wrong type, too big, too long, no audio, or the queue is full.
+3. **Waits its turn.** A good file becomes a job in a queue kept in SQLite, so waiting jobs survive a restart.
+4. **Converted and transcribed.** A worker converts the file to plain 16 kHz mono audio with ffmpeg. Then the right Whisper model turns speech into text, one timed piece (segment) at a time. Hebrew goes to a Hebrew-tuned model, every other language to the general one.
+5. **Read live, then download.** The page shows segments as they appear. When the job is done, download TXT, SRT, VTT or JSON.
 
 ## Contents
 
+- [Start here](docs/guides/start-here.md) (from-zero guide, jargon table)
+- [How it works in 30 seconds](#how-it-works-in-30-seconds)
 - [Prerequisites](#prerequisites)
 - [Quick start](#quick-start)
 - [Using the API](#using-the-api)
@@ -97,64 +107,74 @@ Environment variables (or `.env`); `app/config.py` is the source of truth, `.env
 
 | Variable | Default | Meaning |
 |----------|---------|---------|
-| `MODEL_NAME` | `large-v3-turbo` | General Whisper model (faster-whisper name or HF repo) |
-| `HEBREW_MODEL_NAME` | `ivrit-ai/whisper-large-v3-turbo-ct2` | Hebrew is routed here; empty = one model for all languages |
-| `DEVICE` | `cpu` | `cpu`, `cuda` or `auto` |
-| `COMPUTE_TYPE` | `int8` | CTranslate2 quantization (`float16` on GPU) |
-| `CPU_THREADS` | `0` | 0 = library default |
-| `DEFAULT_LANGUAGE` | empty | Used when an upload gives none; empty = detect |
-| `BEAM_SIZE` | `5` | Beam search width, 1-10 |
-| `BATCH_SIZE` | `0` | 0 = sequential quality decoding; >0 = batched, faster, fewer anti-hallucination checks ([ADR 0014](docs/adr/0014-decoding-profile.md)) |
-| `MAX_UPLOAD_MB` | `500` | Upload size limit, enforced while bytes arrive |
-| `MAX_DURATION_SEC` | `7200` | Longest accepted media |
-| `MAX_QUEUE_SIZE` | `20` | Queued jobs before 503 `queue_full` |
-| `WORKER_CONCURRENCY` | `1` | Jobs transcribed at once (1-8) |
-| `RATE_LIMIT_PER_MINUTE` | `10` | Uploads per minute per client IP |
-| `RESULT_TTL_HOURS` | `24` | Finished jobs and transcripts are deleted after this |
-| `MIN_FREE_DISK_MB` | `1024` | `/ready` is 503 `low_disk` below this |
-| `DATA_DIR` | `/data` | SQLite file, uploads and work files |
-| `LOG_LEVEL` | `INFO` | `DEBUG`, `INFO`, `WARNING`, `ERROR` |
-| `LOG_JSON` | `true` | One JSON line per log event |
-| `PORT` | `8000` | Host port in `docker-compose.yml` |
+| `MODEL_NAME` | `large-v3-turbo` | The speech model used for every language except Hebrew (faster-whisper name or Hugging Face repo). Bigger models are more accurate and slower |
+| `HEBREW_MODEL_NAME` | `ivrit-ai/whisper-large-v3-turbo-ct2` | A second model tuned for Hebrew; Hebrew audio goes here. Empty = one model for all languages (less memory, weaker Hebrew) |
+| `DEVICE` | `cpu` | Where the model runs: `cpu`, `cuda` (NVIDIA GPU) or `auto` |
+| `COMPUTE_TYPE` | `int8` | How compactly the model's numbers are stored (CTranslate2 quantization). `int8` is small and fast on CPU; use `float16` on a GPU |
+| `CPU_THREADS` | `0` | How many CPU cores one transcription may use. 0 = the library's default |
+| `DEFAULT_LANGUAGE` | empty | Language assumed when an upload names none. Empty = the model detects it |
+| `BEAM_SIZE` | `5` | How many candidate sentences the model keeps while decoding (1-10). Higher is slightly more accurate and slower |
+| `BATCH_SIZE` | `0` | 0 = one chunk of audio at a time with all safety checks. Above 0 = several chunks at once: faster, but some anti-hallucination checks are skipped ([ADR 0014](docs/adr/0014-decoding-profile.md)) |
+| `MAX_UPLOAD_MB` | `500` | Largest accepted upload. Enforced while the bytes arrive, so a huge file is cut off early |
+| `MAX_DURATION_SEC` | `7200` | Longest accepted recording (2 hours) |
+| `MAX_QUEUE_SIZE` | `20` | How many jobs may wait; one more gets 503 `queue_full` |
+| `WORKER_CONCURRENCY` | `1` | How many jobs are transcribed at the same time (1-8). On CPU, 1 is usually right: one job already uses all cores |
+| `RATE_LIMIT_PER_MINUTE` | `10` | Uploads allowed per minute from one client IP address |
+| `RESULT_TTL_HOURS` | `24` | How long finished jobs and transcripts are kept before automatic deletion |
+| `MIN_FREE_DISK_MB` | `1024` | Free disk the service wants; below it `/ready` answers 503 `low_disk` |
+| `DATA_DIR` | `/data` | Folder for the SQLite file, uploads and temporary work files |
+| `LOG_LEVEL` | `INFO` | How much is logged: `DEBUG`, `INFO`, `WARNING`, `ERROR` |
+| `LOG_JSON` | `true` | `true` = one JSON line per log event (easy for tools); `false` = human-readable |
+| `PORT` | `8000` | Port on your machine in `docker-compose.yml` |
 
 ## Architecture
 
 ```mermaid
 flowchart LR
-    U[Client] -->|POST /transcriptions| I[Intake<br/>limits, probe, sha256]
-    I -->|insert queued| DB[(SQLite jobs)]
-    I -.->|wake| Q[asyncio.Queue]
-    Q -.-> W[Worker in JobService]
+    U[Client] -->|"POST /transcriptions"| I["Intake: checks the upload<br/>(limits, probe, sha256)"]
+    I -->|"insert as queued"| DB[("SQLite: the job list")]
+    I -.->|"wake a worker"| Q["In-memory queue (wake-up only)"]
+    Q -.-> W["Worker: runs one job at a time"]
     DB --> W
-    W --> F[ffmpeg<br/>16 kHz mono WAV]
-    F --> R{RoutingEngine}
-    R -->|he| H[ivrit-ai model]
-    R -->|other| G[large-v3-turbo]
+    W --> F["ffmpeg: converts to<br/>16 kHz mono WAV"]
+    F --> R{"Router: which model?"}
+    R -->|"Hebrew"| H["Hebrew model (ivrit-ai)"]
+    R -->|"any other language"| G["General model (large-v3-turbo)"]
     H --> T[Transcript]
     G --> T
-    T -->|completed| DB
-    U -->|GET / download| DB
+    T -->|"mark completed"| DB
+    U -->|"GET status or download"| DB
 ```
 
-Layers import only downwards: `api -> services -> storage, engines -> domain`. `domain` is pure; `engines` is the swappable model seam; `services` has two deep modules, `Intake` (upload to queued job) and `JobService` (queued job to terminal status). One process, one container, `--workers 1`. Details, request path, job lifecycle and the API table: [docs/architecture.md](docs/architecture.md). How audio becomes text: [docs/guides/how-transcription-works.md](docs/guides/how-transcription-works.md). Running it: [docs/guides/operations.md](docs/guides/operations.md). Accuracy numbers: [docs/benchmarks.md](docs/benchmarks.md).
+Layers import only downwards: `api -> services -> storage, engines -> domain`.
+
+| Layer | What it does in plain words | Folder |
+|-------|-----------------------------|--------|
+| api | Speaks HTTP: reads the request, calls the services, shapes the reply and the error | `app/api/` |
+| services | The logic. `Intake` turns an upload into a queued job. `JobService` runs a queued job to its end | `app/services/` |
+| storage | Owns every SQL statement and every file path under `DATA_DIR` | `app/storage/` |
+| engines | The swappable "speech to text" part: the real model, a fake for tests, and the Hebrew router | `app/engines/` |
+| domain | Plain rules and data shapes (job status, transcript, SRT/VTT output). No disk, no network | `app/domain/` |
+
+`domain` is pure; `engines` is the swappable model seam; `services` has two deep modules, `Intake` (upload to queued job) and `JobService` (queued job to terminal status). One process, one container, `--workers 1`. Start-here guide for newcomers: [docs/guides/start-here.md](docs/guides/start-here.md). Details, request path, job lifecycle and the API table: [docs/architecture.md](docs/architecture.md). How audio becomes text: [docs/guides/how-transcription-works.md](docs/guides/how-transcription-works.md). Running it: [docs/guides/operations.md](docs/guides/operations.md). Accuracy numbers: [docs/benchmarks.md](docs/benchmarks.md).
 
 ## Design decisions (Q&A)
 
-**Why one process and not Celery/Redis?** The model, the queue wake-up and the rate limiter live in one process, so a second uvicorn worker would load the model twice and split the queue; `--workers 1` is deliberate. Reviewers get one `docker compose up` with no broker. Scaling out means a shared queue and separate workers, which the `services` layer keeps a contained change ([ADR 0001](docs/adr/0001-single-process.md)).
+**Why one process and not Celery/Redis?** In short: it keeps the project simple to run, with one command and nothing else to install. The model, the queue wake-up and the rate limiter live in one process, so a second uvicorn worker would load the model twice and split the queue; `--workers 1` is deliberate. Reviewers get one `docker compose up` with no broker. Scaling out means a shared queue and separate workers, which the `services` layer keeps a contained change ([ADR 0001](docs/adr/0001-single-process.md)).
 
-**Why SQLite?** Jobs must survive a restart and admission must hold after one, so SQLite (WAL mode) is the source of truth for what is waiting, and the `asyncio.Queue` only wakes workers. Every status change is a conditional `UPDATE ... WHERE status=?`, so a cancel racing a worker pickup is decided by the database. Moving to Postgres touches only `storage/` ([ADR 0003](docs/adr/0003-sqlite-is-the-queue-truth.md)).
+**Why SQLite?** In short: a small database file remembers every job, so a restart does not lose the waiting list. Jobs must survive a restart and admission must hold after one, so SQLite (WAL mode) is the source of truth for what is waiting, and the `asyncio.Queue` only wakes workers. Every status change is a conditional `UPDATE ... WHERE status=?`, so a cancel racing a worker pickup is decided by the database. Moving to Postgres touches only `storage/` ([ADR 0003](docs/adr/0003-sqlite-is-the-queue-truth.md)).
 
-**Why faster-whisper and large-v3-turbo?** The assignment asks for an open-source Hugging Face model, and the reviewer's machine probably has no GPU, so the default is faster-whisper (CTranslate2) with `large-v3-turbo` in int8 on CPU. A `transformers` engine was not built because it pulls PyTorch, several GB. The engine sits behind one contract, so swapping the model touches only `app/engines/` ([ADR 0002](docs/adr/0002-engine-and-model.md)).
+**Why faster-whisper and large-v3-turbo?** In short: it is an open model that runs at a reasonable speed on an ordinary laptop CPU. The assignment asks for an open-source Hugging Face model, and the reviewer's machine probably has no GPU, so the default is faster-whisper (CTranslate2) with `large-v3-turbo` in int8 on CPU. A `transformers` engine was not built because it pulls PyTorch, several GB. The engine sits behind one contract, so swapping the model touches only `app/engines/` ([ADR 0002](docs/adr/0002-engine-and-model.md)).
 
-**How is Hebrew handled?** A `RoutingEngine` sends Hebrew to `ivrit-ai/whisper-large-v3-turbo-ct2` and every other language to the general model. The general model detects the language on the first 30 s of speech, because the ivrit-ai model is not trusted to detect other languages; the transcript records which model ran. The cost is about 3 GB resident instead of 1.5 GB, and `HEBREW_MODEL_NAME=""` turns routing off ([ADR 0013](docs/adr/0013-language-routing.md)).
+**How is Hebrew handled?** In short: Hebrew audio goes to a model trained for Hebrew, and everything else goes to the general model. A `RoutingEngine` sends Hebrew to `ivrit-ai/whisper-large-v3-turbo-ct2` and every other language to the general model. The general model detects the language on the first 30 s of speech, because the ivrit-ai model is not trusted to detect other languages; the transcript records which model ran. The cost is about 3 GB resident instead of 1.5 GB, and `HEBREW_MODEL_NAME=""` turns routing off ([ADR 0013](docs/adr/0013-language-routing.md)).
 
-**What happens on cancel or timeout?** A Python thread cannot be killed, so each job has a stop event that the engine checks after every segment. Cancellation or the deadline (`duration x 3 + 300 s`) therefore takes effect at the next segment boundary, typically seconds. Cancel keeps the record as `cancelled`; DELETE removes the record and files ([ADR 0007](docs/adr/0007-cooperative-stop.md), [ADR 0006](docs/adr/0006-cancel-and-delete.md)).
+**What happens on cancel or timeout?** In short: the job stops after the sentence it is working on, usually within seconds, not at the instant you click. A Python thread cannot be killed, so each job has a stop event that the engine checks after every segment. Cancellation or the deadline (`duration x 3 + 300 s`) therefore takes effect at the next segment boundary, typically seconds. Cancel keeps the record as `cancelled`; DELETE removes the record and files ([ADR 0007](docs/adr/0007-cooperative-stop.md), [ADR 0006](docs/adr/0006-cancel-and-delete.md)).
 
-**What happens if the service restarts mid-job?** On startup, jobs that were `processing` fail with `interrupted`, and `queued` jobs are re-enqueued in creation order. Because SQLite holds the state, nothing waiting is lost; the interrupted job has to be uploaded again ([ADR 0003](docs/adr/0003-sqlite-is-the-queue-truth.md)).
+**What happens if the service restarts mid-job?** In short: waiting jobs carry on; the one that was running is marked failed and must be uploaded again. On startup, jobs that were `processing` fail with `interrupted`, and `queued` jobs are re-enqueued in creation order. Because SQLite holds the state, nothing waiting is lost; the interrupted job has to be uploaded again ([ADR 0003](docs/adr/0003-sqlite-is-the-queue-truth.md)).
 
-**Why plain HTML, no React?** The UI is three static files served by FastAPI, with no framework and no build step, so the reviewer needs no front-end toolchain. Limits come from `GET /api/v1/config`, text is rendered with `textContent` only, and a CSP allows same-origin scripts only ([ADR 0008](docs/adr/0008-plain-html-ui.md)).
+**Why plain HTML, no React?** In short: the page is three small files, so nothing needs to be built or installed to use or review it. The UI is three static files served by FastAPI, with no framework and no build step, so the reviewer needs no front-end toolchain. Limits come from `GET /api/v1/config`, text is rendered with `textContent` only, and a CSP allows same-origin scripts only ([ADR 0008](docs/adr/0008-plain-html-ui.md)).
 
-**Why no auth?** Job ids are UUID4 (122 random bits), so knowing the id is the permission, and the service is assumed to sit behind a trusted network or proxy. Rate limiting keys on the connection's peer IP because no trusted proxy header can be assumed. Both are listed as trade-offs with the production alternative ([ADR 0010](docs/adr/0010-no-auth.md)).
+**Why no auth?** In short: there are no accounts; whoever knows a job's long random id can see it, so the service belongs behind a trusted network. Job ids are UUID4 (122 random bits), so knowing the id is the permission, and the service is assumed to sit behind a trusted network or proxy. Rate limiting keys on the connection's peer IP because no trusted proxy header can be assumed. Both are listed as trade-offs with the production alternative ([ADR 0010](docs/adr/0010-no-auth.md)).
 
 ## Key decisions
 
@@ -176,6 +196,7 @@ All ADRs, with their status, are indexed in [docs/adr/README.md](docs/adr/README
 - [0014](docs/adr/0014-decoding-profile.md) Sequential quality decoding by default; batching is a measured flag.
 - [0015](docs/adr/0015-closed-plan-decisions.md) Plan decisions closed at approval.
 - [0016](docs/adr/0016-content-cache.md) Content cache: an identical upload reuses a completed transcript.
+- [0017](docs/adr/0017-live-transcript-ui.md) Live transcript UI: live segments, word-level playback, direction from language.
 
 ## Models and licences
 
@@ -230,6 +251,8 @@ uv run python -m scripts.transcribe_file tests/data/jfk.flac --model tiny --hebr
 | Secret scanning | GitHub secret scanning and push protection (repository setting) |
 
 ## Performance
+
+Two numbers appear below. **WER** (word error rate) is the share of words the model got wrong compared with a human-written text: 5 wrong words out of 100 is WER 5%, and lower is better. **RTF** (real-time factor) is processing time divided by audio length: a 10-minute file that takes 5 minutes is RTF 0.5 (faster than real time); RTF 1.3 means it takes longer than the audio itself. How to read them in full: [docs/benchmarks.md](docs/benchmarks.md#how-to-read-these-numbers).
 
 ### Accuracy (FLEURS, WER/CER)
 

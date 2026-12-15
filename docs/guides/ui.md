@@ -2,6 +2,31 @@
 
 Three static files in `app/static/` (ADR 0008): `index.html`, `app.js`, `styles.css`. FastAPI serves the page at `/` and the files under `/static/*`. No build step, no framework, no CDN.
 
+In plain words: the page is a small program that runs in the browser. It asks the server which limits apply, uploads your file, then asks "any news?" every second or two. Each answer carries only the new text, so the transcript grows on screen while the server is still working. When the job is done you can download it, click any word to jump the audio to that moment, and see which words the model was unsure about.
+
+```mermaid
+sequenceDiagram
+    participant B as Browser page
+    participant S as Server
+    B->>S: GET /api/v1/config
+    S-->>B: limits, languages, formats
+    loop every 3 s until ready
+        B->>S: GET /ready
+        S-->>B: 503 model_loading (banner shown), then 200 (banner hidden)
+    end
+    B->>S: POST /api/v1/transcriptions (XHR, upload progress)
+    S-->>B: 202 job id, status queued
+    loop every 2 s while queued, every 1 s while processing
+        B->>S: GET /transcriptions/id?segments_from=N
+        S-->>B: status and only the segments after N
+    end
+    B->>S: GET /transcriptions/id?segments_from=N
+    S-->>B: status completed, full transcript, download links
+    Note over B: final segments replace the live ones
+```
+
+The `/ready` loop runs from page load and stops on the first 200 (or on `model_failed`), so it can overlap the upload.
+
 ## What it does
 
 1. Loads `GET /api/v1/config`: fills the language select, the file `accept` list and the limit hint. No limit is duplicated in JS.
