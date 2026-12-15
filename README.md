@@ -176,7 +176,7 @@ Layers import only downwards: `api -> services -> storage, engines -> domain`.
 
 **What happens if the service restarts mid-job?** In short: waiting jobs carry on; the one that was running is marked failed and must be uploaded again. On startup, jobs that were `processing` fail with `interrupted`, and `queued` jobs are re-enqueued in creation order. Because SQLite holds the state, nothing waiting is lost; the interrupted job has to be uploaded again ([ADR 0003](docs/adr/0003-sqlite-is-the-queue-truth.md)).
 
-**Why plain HTML, no React?** In short: the page is three small files, so nothing needs to be built or installed to use or review it. The UI is three static files served by FastAPI, with no framework and no build step, so the reviewer needs no front-end toolchain. Limits come from `GET /api/v1/config`, text is rendered with `textContent` only, and a CSP allows same-origin scripts only ([ADR 0008](docs/adr/0008-plain-html-ui.md)).
+**Why plain HTML, no React?** In short: the page is a few small static files, so nothing needs to be built or installed to use or review it. The UI is plain HTML, CSS and native ES modules served by FastAPI, with no framework and no build step, so the reviewer needs no front-end toolchain. Limits come from `GET /api/v1/config`, text is rendered with `textContent` only, and a CSP allows same-origin scripts only ([ADR 0008](docs/adr/0008-plain-html-ui.md)).
 
 **Why no auth?** In short: there are no accounts; whoever knows a job's long random id can see it, so the service belongs behind a trusted network. Job ids are UUID4 (122 random bits), so knowing the id is the permission, and the service is assumed to sit behind a trusted network or proxy. Rate limiting keys on the connection's peer IP because no trusted proxy header can be assumed. Both are listed as trade-offs with the production alternative ([ADR 0010](docs/adr/0010-no-auth.md)).
 
@@ -317,10 +317,10 @@ Every shortcut in the code carries a `# TRADE-OFF:` comment. This table is gener
 | `app/services/jobs.py:516` | the whole partial transcript is rewritten on each write, so the interval grows with the segment count; production would append only new segments (upgrade when transcripts exceed a few thousand segments). |
 | `app/services/media.py:74` | cancel and shutdown wait for ffmpeg to finish (14.6 s for a 2-hour file on M1); production would run it with Popen and kill it on stop (upgrade when conversion takes more than ~15 s). |
 | `app/services/rate_limit.py:12` | in-process memory, keyed by the connection's peer IP. Production would keep the window in Redis (shared across replicas) and read the client IP from a trusted proxy header. |
-| `app/static/app.js:564` | the recording is held in memory until Stop and capped at 30 minutes; production would stream chunks to the server (upgrade when long dictation is a real use). |
-| `app/static/app.js:638` | the dictionary lives in this browser's localStorage (no accounts, ADR 0010); production would keep it per user on the server (upgrade when accounts exist). |
-| `app/static/app.js:700` | history lives in this browser's localStorage because there are no accounts (ADR 0010: the job id is the key), and each entry's status costs a full GET of the job; production would keep history per user on the server with a status-only list endpoint (upgrade when accounts exist). |
-| `app/static/app.js:1014` | one DOM node per segment, gaps between segments are not drawn; production would draw a canvas with time-proportional buckets (upgrade when 2-hour files make the strip slow). |
+| `app/static/history.js:9` | the dictionary lives in this browser's localStorage (no accounts, ADR 0010); production would keep it per user on the server (upgrade when accounts exist). |
+| `app/static/history.js:71` | history lives in this browser's localStorage because there are no accounts (ADR 0010: the job id is the key), and each entry's status costs a full GET of the job; production would keep history per user on the server with a status-only list endpoint (upgrade when accounts exist). |
+| `app/static/timeline.js:6` | one DOM node per segment, gaps between segments are not drawn; production would draw a canvas with time-proportional buckets (upgrade when 2-hour files make the strip slow). |
+| `app/static/upload.js:119` | the recording is held in memory until Stop and capped at 30 minutes; production would stream chunks to the server (upgrade when long dictation is a real use). |
 | `Dockerfile:36` | one uvicorn worker on purpose (ADR 0001): the model, queue and rate limiter live in process memory. Production would scale with a shared queue and separate workers. |
 <!-- tradeoffs:end -->
 

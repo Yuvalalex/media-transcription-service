@@ -1,6 +1,6 @@
 # 0018. Draft with a small model, refine only the unsure spans with the large one
 
-Status: Proposed, not implemented on `main` (2026-12-15). The code is in draft PR #21 and has not been measured on real models, so the benchmark gate below has not run. Builds on [0013](0013-language-routing.md) (routing) and [0014](0014-decoding-profile.md) (quality flags).
+Status: Proposed, not implemented on `main` (2026-12-15). The code was in PR #21, closed without merging, and has not been measured on real models, so the benchmark gate below has not run. Builds on [0013](0013-language-routing.md) (routing) and [0014](0014-decoding-profile.md) (quality flags).
 
 ## Context
 On CPU the large model is the bottleneck: most of a recording is clear speech that a small model gets right, and the large model's extra accuracy matters only on the hard spans (accents, overlap, noise, names). The service already knows which spans are hard: every segment carries `avg_logprob`, per-word `probability`, and the flags from `domain/quality.py` (`low_confidence`, `possible_hallucination`).
