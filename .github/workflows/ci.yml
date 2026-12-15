@@ -47,6 +47,23 @@ jobs:
           token: ${{ secrets.CODECOV_TOKEN }}
           fail_ci_if_error: false
 
+  e2e:
+    name: End-to-end with the real tiny model
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: true
+      - name: Install ffmpeg
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+      - uses: actions/cache@v6
+        with:
+          path: ~/.cache/huggingface
+          key: hf-tiny-v1
+      - run: uv sync --frozen
+      - run: uv run pytest -m e2e -o addopts=-ra
+
   security:
     name: Dependency audit and Dockerfile lint
     runs-on: ubuntu-latest
