@@ -2,9 +2,10 @@
 .DEFAULT_GOAL := help
 UV ?= uv
 MODELS ?= tiny,small
+N ?= 40
 PRELOAD_PY := from app.config import Settings; from app.engines import build_engine; build_engine(Settings()).load()
 
-.PHONY: help up down logs test e2e browser test-long lint fmt benchmark preload models tradeoffs docker-build
+.PHONY: help up down logs test e2e browser test-long lint fmt benchmark benchmark-wer preload models tradeoffs docker-build
 
 help: ## List targets
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-12s %s\n", $$1, $$2}'
@@ -42,6 +43,9 @@ fmt: ## Auto-format and auto-fix
 
 benchmark: ## Load time, RTF and WER on jfk.flac: make benchmark MODELS=tiny,small
 	$(UV) run python -m scripts.benchmark --models $(MODELS)
+
+benchmark-wer: ## WER/CER/RTF on FLEURS he_il + en_us (real models): make benchmark-wer N=40
+	$(UV) run python -m scripts.benchmark fleurs --n $(N)
 
 preload: ## Download the models into the host Hugging Face cache (for running without Docker)
 	$(UV) run python -c '$(PRELOAD_PY)'

@@ -136,7 +136,7 @@ flowchart LR
     U -->|GET / download| DB
 ```
 
-Layers import only downwards: `api -> services -> storage, engines -> domain`. `domain` is pure; `engines` is the swappable model seam; `services` has two deep modules, `Intake` (upload to queued job) and `JobService` (queued job to terminal status). One process, one container, `--workers 1`. Details, request path, job lifecycle and the API table: [docs/architecture.md](docs/architecture.md). How audio becomes text: [docs/guides/how-transcription-works.md](docs/guides/how-transcription-works.md). Running it: [docs/guides/operations.md](docs/guides/operations.md).
+Layers import only downwards: `api -> services -> storage, engines -> domain`. `domain` is pure; `engines` is the swappable model seam; `services` has two deep modules, `Intake` (upload to queued job) and `JobService` (queued job to terminal status). One process, one container, `--workers 1`. Details, request path, job lifecycle and the API table: [docs/architecture.md](docs/architecture.md). How audio becomes text: [docs/guides/how-transcription-works.md](docs/guides/how-transcription-works.md). Running it: [docs/guides/operations.md](docs/guides/operations.md). Accuracy numbers: [docs/benchmarks.md](docs/benchmarks.md).
 
 ## Design decisions (Q&A)
 
@@ -185,6 +185,8 @@ All ADRs, with their status, are indexed in [docs/adr/README.md](docs/adr/README
 | [ivrit-ai/whisper-large-v3-turbo-ct2](https://huggingface.co/ivrit-ai/whisper-large-v3-turbo-ct2) | Hebrew | Apache-2.0 |
 | `tiny` ([Systran/faster-whisper-tiny](https://huggingface.co/Systran/faster-whisper-tiny)) | Tests and benchmark only | MIT |
 
+The accuracy benchmark also uses [google/fleurs](https://huggingface.co/datasets/google/fleurs) (CC-BY-4.0): benchmark only; its audio stays in the Hugging Face cache, and the sampled reference sentences in `docs/benchmarks/fleurs.json` keep that licence.
+
 The service code is MIT ([LICENSE](LICENSE)). Check each model card before commercial use.
 
 ## Development
@@ -198,6 +200,7 @@ make e2e                         # real tiny model on tests/data/jfk.flac (downl
 make browser                     # UI in headless Chromium (first: uv run playwright install chromium)
 make test-long                   # the 2-hour stress test (slow)
 make benchmark                   # load time, RTF and WER table (MODELS=tiny,small)
+make benchmark-wer               # WER/CER/RTF on FLEURS he+en (N=40, real models)
 make tradeoffs                   # refresh the trade-off table below
 uv run python -m scripts.transcribe_file tests/data/jfk.flac --model tiny --hebrew-model "" --format srt
 ```
@@ -227,6 +230,28 @@ uv run python -m scripts.transcribe_file tests/data/jfk.flac --model tiny --hebr
 | Secret scanning | GitHub secret scanning and push protection (repository setting) |
 
 ## Performance
+
+### Accuracy (FLEURS, WER/CER)
+
+`make benchmark-wer N=40`: 40 FLEURS test clips per language, language forced, Apple M1 CPU, int8, beam 5.
+
+| Language | Model | Clips | WER [95% CI] | CER | RTF | Load (s) |
+|----------|-------|-------|--------------|-----|-----|----------|
+| he | ivrit-ai/whisper-large-v3-turbo-ct2 | 40 | 20.3% [14.5%, 26.9%] | 8.4% | 1.32 | 3.9 |
+| he | large-v3-turbo | 40 | 32.3% [24.1%, 41.6%] | 12.9% | 1.36 | 5.2 |
+| en | large-v3-turbo | 40 | 4.8% [3.1%, 6.6%] | 2.7% | 1.04 | 5.4 |
+
+```mermaid
+xychart-beta
+    title "WER on FLEURS (40 clips each, lower is better)"
+    x-axis ["he ivrit-ai", "he general", "en general"]
+    y-axis "WER %" 0 --> 45
+    bar [20.3, 32.3, 4.8]
+```
+
+The ivrit-ai model cuts Hebrew WER by about 12 points (about 37% relative) at the same speed, which is why Hebrew is routed to it. English is in the low single digits. 40 clips of read speech is a ranking, not a prediction for real uploads; method and limitations are in [docs/benchmarks.md](docs/benchmarks.md).
+
+### Speed smoke check (jfk.flac)
 
 Measured with `make benchmark` on `tests/data/jfk.flac` (11 s of English), Apple M-series CPU, int8, `scripts/benchmark.py` (no server). RTF is processing time divided by audio duration (lower is faster); "incl. load" adds the model load. WER is against the known JFK text.
 
