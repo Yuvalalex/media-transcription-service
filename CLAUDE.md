@@ -91,6 +91,7 @@ The `Makefile` is the source of truth; the common ones:
 - `make up` / `make down`: run with Docker Compose on http://localhost:8000
 - `make test`: unit + integration with the fake engine and coverage (gate: 80%)
 - `make e2e`: real `tiny` model on `tests/data/jfk.flac` (needs Hugging Face access)
+- `make browser`: Playwright drives the UI in headless Chromium with `FakeEngine` (first: `uv run playwright install chromium`)
 - `make test-long`: the 2-hour stress test (slow)
 - `make lint`: ruff check, ruff format --check, mypy --strict
 - `make benchmark`: RTF / WER table for the README

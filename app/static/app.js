@@ -3,7 +3,9 @@
 "use strict";
 
 const API = "/api/v1";
-const POLL_MS = 2000;
+const POLL_QUEUED_MS = 2000;
+const POLL_PROCESSING_MS = 1000;
+const NEAR_BOTTOM_PX = 120;
 const TERMINAL = new Set(["completed", "failed", "cancelled"]);
 const FLAG_HINTS = {
   possible_hallucination: "The model may have invented this text (silence, noise or repetition).",
@@ -17,7 +19,13 @@ let job = null;
 let pollTimer = null;
 let mediaUrl = null;
 let player = null;
-let segmentButtons = [];
+// One entry per rendered segment, sorted by start: {item, start, end, words: [{node, start, end}]}.
+let rows = [];
+let currentRow = -1;
+let currentWord = null;
+let frame = null;
+
+const reducedMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 function showError(message, requestId) {
   $("error-message").textContent = message;
@@ -174,15 +182,16 @@ function releaseMedia() {
 function startJob(body, file) {
   clearTimeout(pollTimer);
   releaseMedia();
-  $("result").hidden = true;
-  $("segments").replaceChildren();
-  segmentButtons = [];
+  setRows([], []);
+  $("meta").textContent = "";
+  $("downloads").hidden = true;
 
   // The user's own file plays back locally; the server has no media endpoint.
   // A browser-minted blob: URL over the file's bytes (slice copies nothing), never its name or text.
   mediaUrl = URL.createObjectURL(file.slice(0, file.size, file.type));
   player = file.type.startsWith("video/") ? $("video") : $("audio");
   player.src = mediaUrl;
+  player.hidden = false;
 
   $("job-file").textContent = file.name;
   $("job").hidden = false;
@@ -195,25 +204,26 @@ function render(next) {
   $("cancel").hidden = terminal;
   $("job-progress").hidden = job.status !== "processing";
   $("job-progress").value = job.progress * 100;
+  applyDirection();
 
-  const partial = job.status === "processing" && job.partial_segments;
-  $("partial").hidden = !(partial && partial.length);
-  if (partial && partial.length) {
-    $("partial").textContent = partial.map((s) => s.text.trim()).join(" ");
-  }
-
+  if (job.status === "processing" && job.partial_segments) appendLive(job.partial_segments);
   $("job-status").textContent = statusText();
   if (job.status === "completed") renderResult();
   if (job.status === "failed" && job.error) showEnvelope({ error: job.error }, "The transcription failed.");
-  if (!terminal) pollTimer = setTimeout(poll, POLL_MS);
+  if (!terminal) {
+    pollTimer = setTimeout(poll, job.status === "queued" ? POLL_QUEUED_MS : POLL_PROCESSING_MS);
+  }
 }
 
 function statusText() {
   switch (job.status) {
     case "queued":
       return job.queue_position ? `Queued (position ${job.queue_position})` : "Queued";
-    case "processing":
-      return `Transcribing: ${Math.round(job.progress * 100)}%`;
+    case "processing": {
+      const percent = Math.round(job.progress * 100);
+      const count = rows.length;
+      return `Transcribing: ${percent}%` + (count ? ` · ${count} segment${count === 1 ? "" : "s"}` : "");
+    }
     case "completed":
       return "Done";
     case "failed":
@@ -224,8 +234,11 @@ function statusText() {
 }
 
 async function poll() {
-  const fresh = await api(`/transcriptions/${job.id}`);
+  const id = job.id;
+  // Only the segments not rendered yet: a 2-hour file must not resend its whole list each second.
+  const fresh = await api(`/transcriptions/${id}?segments_from=${rows.length}`);
   if (!fresh) return; // The error is shown; a deleted or expired job ends the loop.
+  if (!job || job.id !== id) return; // Deleted or replaced while the request was in flight.
   render(fresh);
 }
 
@@ -240,6 +253,7 @@ async function deleteJob() {
   const gone = await api(`/transcriptions/${job.id}`, { method: "DELETE" });
   if (!gone) return;
   releaseMedia();
+  setRows([], []);
   job = null;
   $("job").hidden = true;
   clearError();
@@ -257,6 +271,12 @@ function renderResult() {
   ];
   if (job.rtf != null) parts.push(`RTF ${job.rtf}`);
   if (job.cached_from) parts.push("served from cache");
+
+  // One swap, so the list never shows empty between the live segments and the final ones.
+  const built = t.segments.map((segment) => segmentItem(segment, false));
+  setRows(built.map((b) => b.row), built.map((b) => b.item));
+  const unsure = $("segments").querySelectorAll(".word.low").length;
+  if (unsure) parts.push(`${unsure} unsure ${unsure === 1 ? "word" : "words"}`);
   $("meta").textContent = parts.join(" · ");
 
   $("downloads").replaceChildren(
@@ -264,22 +284,76 @@ function renderResult() {
       el("a", { href, textContent: format.toUpperCase(), className: "button", download: "" }),
     ),
   );
-
-  if (player) player.hidden = false;
-  segmentButtons = t.segments.map((segment) => segmentItem(segment));
-  $("segments").replaceChildren(...segmentButtons.map((b) => el("li", {}, b)));
-  $("result").hidden = false;
+  $("downloads").hidden = false;
+  if (player && player.currentTime > 0) syncPlayback(); // The list was swapped under the playhead.
 }
 
-function segmentItem(segment) {
-  const button = el(
-    "button",
-    { type: "button", className: "segment" },
-    el("time", { textContent: formatTime(segment.start) }),
-    el("span", { className: "text", dir: "auto", textContent: segment.text.trim() }),
+// ---------- segment list ----------
+
+function setRows(newRows, items) {
+  rows = newRows;
+  currentRow = -1;
+  currentWord = null;
+  $("segments").replaceChildren(...items);
+}
+
+function appendLive(incoming) {
+  // Ids are 0-based and contiguous; a cancel response carries the full list, so drop what we have.
+  const segments = incoming.filter((segment) => segment.id >= rows.length);
+  if (!segments.length) return;
+  const list = $("segments");
+  const last = rows.length ? rows[rows.length - 1].item : null;
+  // Follow the newest segment only when the reader is already at the bottom.
+  const atBottom = !last || last.getBoundingClientRect().bottom <= innerHeight + NEAR_BOTTOM_PX;
+  const built = segments.map((segment) => segmentItem(segment, true));
+  rows.push(...built.map((b) => b.row));
+  list.append(...built.map((b) => b.item));
+  if (atBottom) built[built.length - 1].item.scrollIntoView({ block: "nearest" });
+}
+
+function applyDirection() {
+  const list = $("segments");
+  const code = (job.transcript && job.transcript.language) || job.requested_language;
+  if (!code || !config) {
+    list.dir = "auto";
+    list.removeAttribute("lang");
+    return;
+  }
+  list.dir = config.rtl_languages.includes(code) ? "rtl" : "ltr";
+  list.lang = code;
+}
+
+function wordNode(word) {
+  const node = el("span", { className: "word", textContent: word.word });
+  node.dataset.start = word.start;
+  node.dataset.end = word.end;
+  if (config && word.probability < config.low_confidence_word_probability) {
+    node.classList.add("low");
+    node.title = `Confidence ${Math.round(word.probability * 100)}%`;
+  }
+  return node;
+}
+
+function segmentItem(segment, fresh) {
+  // A segment without word timings is one clickable span covering the whole segment.
+  const words = segment.words.length
+    ? segment.words
+    : [{ word: segment.text.trim(), start: segment.start, end: segment.end, probability: 1 }];
+  const nodes = words.map(wordNode);
+  const item = el(
+    "li",
+    { className: fresh ? "segment fresh" : "segment" },
+    el("button", {
+      type: "button",
+      className: "time",
+      textContent: formatTime(segment.start),
+      title: "Play from here",
+    }),
+    el("div", { className: "text", dir: "auto" }, ...nodes),
   );
+  item.dataset.start = segment.start;
   for (const flag of segment.flags) {
-    button.append(
+    item.append(
       el("span", {
         className: "badge",
         textContent: flag.replace("_", " "),
@@ -287,24 +361,87 @@ function segmentItem(segment) {
       }),
     );
   }
-  button.dataset.start = segment.start;
-  button.dataset.end = segment.end;
-  button.addEventListener("click", () => {
-    if (!player) return;
-    player.currentTime = segment.start;
-    player.play();
-  });
-  return button;
+  const row = {
+    item,
+    start: segment.start,
+    end: segment.end,
+    words: words.map((w, i) => ({ node: nodes[i], start: w.start, end: w.end })),
+  };
+  return { row, item };
 }
 
-function highlightCurrent() {
-  const now = player.currentTime;
-  for (const button of segmentButtons) {
-    const current = now >= Number(button.dataset.start) && now < Number(button.dataset.end);
-    button.classList.toggle("current", current);
-    if (current) button.setAttribute("aria-current", "true");
-    else button.removeAttribute("aria-current");
+function seekTo(seconds) {
+  if (!player) return;
+  player.currentTime = seconds;
+  player.play().catch(() => {
+    // Autoplay can be refused before a user gesture; the seek itself still happened.
+  });
+  syncPlayback();
+}
+
+// ---------- playback sync ----------
+
+// Last row whose start <= t, if t is still before its end. Lists can hold thousands of segments.
+function rowIndexAt(t) {
+  let low = 0;
+  let high = rows.length - 1;
+  let found = -1;
+  while (low <= high) {
+    const mid = (low + high) >> 1;
+    if (rows[mid].start <= t) {
+      found = mid;
+      low = mid + 1;
+    } else {
+      high = mid - 1;
+    }
   }
+  return found >= 0 && t < rows[found].end ? found : -1;
+}
+
+function setCurrentRow(index) {
+  if (index === currentRow) return;
+  if (currentRow >= 0 && rows[currentRow]) {
+    rows[currentRow].item.classList.remove("current");
+    rows[currentRow].item.removeAttribute("aria-current");
+  }
+  currentRow = index;
+  if (index < 0) return;
+  const item = rows[index].item;
+  item.classList.add("current");
+  item.setAttribute("aria-current", "true");
+  if ($("follow").checked) {
+    item.scrollIntoView({ block: "nearest", behavior: reducedMotion() ? "auto" : "smooth" });
+  }
+}
+
+function setCurrentWord(node) {
+  if (node === currentWord) return;
+  if (currentWord) currentWord.classList.remove("current");
+  currentWord = node;
+  if (node) node.classList.add("current");
+}
+
+function syncPlayback() {
+  if (!player) return;
+  const t = player.currentTime;
+  const index = rowIndexAt(t);
+  setCurrentRow(index);
+  let node = null;
+  if (index >= 0) {
+    for (const word of rows[index].words) {
+      if (word.start <= t && t < word.end) node = word.node;
+    }
+  }
+  setCurrentWord(node);
+}
+
+function tick() {
+  syncPlayback();
+  frame = player && !player.paused ? requestAnimationFrame(tick) : null;
+}
+
+function startTicking() {
+  if (frame === null) frame = requestAnimationFrame(tick);
 }
 
 // ---------- wiring ----------
@@ -338,10 +475,24 @@ function wire() {
   $("cancel").addEventListener("click", cancelJob);
   $("delete").addEventListener("click", deleteJob);
   for (const id of ["audio", "video"]) {
-    $(id).addEventListener("timeupdate", () => {
-      if ($(id) === player) highlightCurrent();
-    });
+    const media = $(id);
+    const whenCurrent = (fn) => () => {
+      if (media === player) fn();
+    };
+    media.addEventListener("play", whenCurrent(startTicking));
+    for (const type of ["timeupdate", "seeked", "pause", "ended"]) {
+      media.addEventListener(type, whenCurrent(syncPlayback));
+    }
   }
+  $("segments").addEventListener("click", (event) => {
+    const word = event.target.closest(".word");
+    const item = event.target.closest(".segment");
+    if (word) seekTo(Number(word.dataset.start));
+    else if (item) seekTo(Number(item.dataset.start));
+  });
+  $("unsure").addEventListener("change", () => {
+    $("segments").classList.toggle("plain", !$("unsure").checked);
+  });
 }
 
 wire();

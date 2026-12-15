@@ -111,5 +111,8 @@ LANGUAGES: Final[dict[str, str]] = {
 }
 
 
+RTL_LANGUAGES: Final[frozenset[str]] = frozenset({"ar", "fa", "he", "ps", "sd", "ur", "yi"})
+
+
 def is_supported(code: str) -> bool:
     return code in LANGUAGES

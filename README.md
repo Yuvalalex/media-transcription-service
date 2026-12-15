@@ -187,6 +187,7 @@ uv run pre-commit install        # ruff and friends on every commit
 make lint                        # ruff check, ruff format --check, mypy --strict
 make test                        # unit + integration, fake engine, coverage gate 80%
 make e2e                         # real tiny model on tests/data/jfk.flac (downloads it once)
+make browser                     # UI in headless Chromium (first: uv run playwright install chromium)
 make test-long                   # the 2-hour stress test (slow)
 make benchmark                   # load time, RTF and WER table (MODELS=tiny,small)
 make tradeoffs                   # refresh the trade-off table below
@@ -234,8 +235,9 @@ Every shortcut in the code carries a `# TRADE-OFF:` comment. This table is gener
 <!-- tradeoffs:begin -->
 | File | Trade-off |
 |------|-----------|
-| `app/api/routes.py:21` | no authentication, every client sees every job (ADR 0010); production would add an auth layer and per-owner jobs (upgrade when the service leaves a trusted network). |
-| `app/api/routes.py:87` | Starlette spools the multipart body to a temp file (TMPDIR=/data/tmp in the image) before this runs, so the rate limit is checked after the body arrives. Production would rate-limit at the proxy and stream uploads straight to object storage. |
+| `app/api/routes.py:23` | no authentication, every client sees every job (ADR 0010); production would add an auth layer and per-owner jobs (upgrade when the service leaves a trusted network). |
+| `app/api/routes.py:95` | Starlette spools the multipart body to a temp file (TMPDIR=/data/tmp in the image) before this runs, so the rate limit is checked after the body arrives. Production would rate-limit at the proxy and stream uploads straight to object storage. |
+| `app/api/routes.py:106` | the UI polls and `segments_from` trims the payload; production would push segments with server-sent events (upgrade when many viewers watch long jobs). |
 | `app/engines/faster_whisper_engine.py:105` | a thread cannot be killed, so stop waits for the current segment; production would run the model in a killable subprocess (upgrade when segments take tens of seconds). |
 | `app/services/jobs.py:272` | the cache is shared by all clients (ADR 0016); production would scope the key by owner (upgrade when accounts exist). |
 | `app/services/rate_limit.py:12` | in-process memory, keyed by the connection's peer IP. Production would keep the window in Redis (shared across replicas) and read the client IP from a trusted proxy header. |

@@ -73,11 +73,11 @@ All under `/api/v1` except `/health` and `/ready`. OpenAPI at `/docs`. Errors: `
 | Method | Path | Success | Errors |
 |--------|------|---------|--------|
 | POST | `/transcriptions` (multipart: `file`, optional `language`, optional `hotwords`, max 500 chars) | 202 + job + `Location` (job is already `completed` on a content cache hit, ADR 0016) | 400, 413, 415, 422, 429, 503 |
-| GET | `/transcriptions/{id}` | 200 + job (+ transcript when done) | 404 |
+| GET | `/transcriptions/{id}?segments_from=N` | 200 + job (+ transcript when done); `segments_from` (int >= 0, default 0) trims `partial_segments` to `[N:]` while processing | 400, 404 |
 | GET | `/transcriptions/{id}/download?format=txt\|srt\|vtt\|json` | 200 + file, `filename*=UTF-8''...` | 400, 404, 409 |
 | POST | `/transcriptions/{id}/cancel` | 200 + job | 404, 409 |
 | DELETE | `/transcriptions/{id}` | 204 | 404 |
-| GET | `/config` | 200 `limits` (`max_upload_mb`, `max_duration_sec`, `max_queue_size`, `rate_limit_per_minute`, `result_ttl_hours`), `extensions`, `languages`, `default_language`, `export_formats`, `models` (`general`, `hebrew`, `hebrew_routing`, `state`, `device`, `compute_type`) | - |
+| GET | `/config` | 200 `limits` (`max_upload_mb`, `max_duration_sec`, `max_queue_size`, `rate_limit_per_minute`, `result_ttl_hours`), `extensions`, `languages`, `default_language`, `export_formats`, `models` (`general`, `hebrew`, `hebrew_routing`, `state`, `device`, `compute_type`), `rtl_languages` (sorted codes written right to left), `low_confidence_word_probability` (words below it are flagged; same value as `domain/quality.py`) | - |
 | GET | `/health` | 200 while the process lives | - |
 | GET | `/ready` | 200 when model loaded and >= 1 GB free | 503 `{status: not_ready, reason}`, reason one of `model_loading`, `model_failed`, `low_disk` |
 
@@ -104,7 +104,7 @@ Job object (`JobOut`, in 202, GET and cancel responses):
 | Field | Meaning |
 |-------|---------|
 | `queue_position` | 1-based place among `queued` jobs; `null` otherwise |
-| `partial_segments` | segments so far; present only while `processing`, else `null` |
+| `partial_segments` | segments so far, from index `segments_from` (default 0); present only while `processing`, else `null` |
 | `cached_from` | id of the completed job whose transcript was reused (content cache, ADR 0016); else `null` |
 | `rtf` | `processing_sec / duration_sec`; `null` when unknown or `cached_from` is set |
 | `hotwords` | the normalized names and terms sent at upload, or `null` |

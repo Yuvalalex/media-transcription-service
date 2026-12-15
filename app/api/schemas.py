@@ -44,7 +44,9 @@ class JobOut(BaseModel):
     links: Links
 
     @classmethod
-    def from_job(cls, job: Job, queue_position: int | None = None) -> JobOut:
+    def from_job(
+        cls, job: Job, queue_position: int | None = None, segments_from: int = 0
+    ) -> JobOut:
         base = f"{API}/transcriptions/{job.id}"
         rtf = (
             round(job.processing_sec / job.duration_sec, 3)
@@ -70,7 +72,9 @@ class JobOut(BaseModel):
             error=ErrorInfo(code=job.error_code, message=job.error_message or "")
             if job.error_code
             else None,
-            partial_segments=job.partial_segments if job.status is JobStatus.PROCESSING else None,
+            partial_segments=job.partial_segments[segments_from:]
+            if job.status is JobStatus.PROCESSING
+            else None,
             transcript=job.transcript,
             links=Links(
                 self=base,
@@ -104,6 +108,8 @@ class ConfigOut(BaseModel):
     default_language: str | None
     export_formats: list[str]
     models: ModelsOut
+    rtl_languages: list[str]
+    low_confidence_word_probability: float
 
 
 class ReadyOut(BaseModel):
